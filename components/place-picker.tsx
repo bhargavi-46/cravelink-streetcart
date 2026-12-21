@@ -1,7 +1,7 @@
 "use client";
 import { ChevronDown, LoaderCircle, LocateFixed, MapPin, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { PlaceInfo } from "@/app/api/place/route";
+import type { PlaceInfo } from "@/lib/open-data";
 import { locate, searchPlaces, setPlace, useApp } from "@/lib/store";
 
 export function PlaceButton({ onOrange }: { onOrange: boolean }) {
@@ -48,7 +48,7 @@ function Picker({ close }: { close: () => void }) {
           (e: Error) => { if (!dead) setNote(e.message); },
         )
         .finally(() => { if (!dead) setBusy(false); });
-    }, digits ? 60 : 320);
+    }, digits ? 60 : 420);
     return () => { dead = true; clearTimeout(timer); };
   }, [text, askable, digits]);
 

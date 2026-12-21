@@ -1,7 +1,6 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
-
-export const UA = "cravelink-prototype/1.0";
+import { UA } from "@/lib/open-data";
 
 /** Loopback, private, link-local and other addresses a public link must never reach. */
 function isPrivate(ip: string): boolean {

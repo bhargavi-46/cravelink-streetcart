@@ -1,13 +1,12 @@
 import { useSyncExternalStore } from "react";
 import type { LinkInfo } from "@/app/api/link/route";
-import type { PlaceInfo } from "@/app/api/place/route";
-import type { RawShop } from "@/app/api/shops/route";
 import { INGREDIENTS, customDish, getDish, givePhoto, type Ingredient } from "@/data/dishes";
 import { loadImageUrl, openPicture, type Dropped } from "./intake";
 import { createClient } from "./mcp/client";
 import type { MenuItemSummary } from "./mcp/contract";
 import { dishWord, learn } from "./mcp/sandbox";
 import { findUrl, leftover, readCraving, readDishes, wantsVeg, type Craving } from "./parse";
+import { dishPhoto, placeAt, placeForPin, placesNamed, shopsNear, type PlaceInfo, type RawShop } from "./open-data";
 import { LANE_LIMIT_M, billFor, groupLines, pickLane, planRoute } from "./plan";
 import { matchesFor } from "./shops";
 import type { CartLine, DishId, Match, Mode, Place, Setup, Shop, TraceEntry } from "./types";
@@ -77,8 +76,18 @@ async function ask<T>(url: string): Promise<T> {
   const res = await fetch(url).catch(() => null);
   if (!res) throw new Error("You seem to be offline. Check your connection and try again");
   const j = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) throw new Error(j.error ?? "That didn’t work. Try again in a moment");
+  if (!res.ok) throw Object.assign(new Error(j.error ?? "That didn’t work. Try again in a moment"), { final: res.status === 400 });
   return j;
+}
+/** Asks our server, and lets this browser ask the open service itself when the server is refused or slow. */
+async function askEither<T>(url: string, direct: () => Promise<T>, after = 6000): Promise<T> {
+  const server = ask<T>(url);
+  const self = (async () => {
+    const early = await Promise.race([server.then(() => "ok", (e: { final?: boolean }) => (e.final ? "final" : "failed")), new Promise<string>((ok) => setTimeout(ok, after, "slow"))]);
+    if (early === "ok" || early === "final") return server;
+    return direct();
+  })();
+  try { return await Promise.any([server, self]); } catch { return server; }
 }
 
 /* ---------- Place ---------- */
@@ -98,14 +107,29 @@ export function start() {
   void setPlace(recent[0] ?? HOME, true);
 }
 
-export const searchPlaces = async (q: string) => (await ask<{ places: PlaceInfo[] }>(`/api/place?q=${encodeURIComponent(q)}`)).places;
+export const searchPlaces = async (q: string) => (await askEither<{ places: PlaceInfo[] }>(`/api/place?q=${encodeURIComponent(q)}`, async () => { const pin = q.replace(/\s/g, ""); return { places: /^\d{6}$/.test(pin) ? await placeForPin(pin) : await placesNamed(q) }; })).places;
 export function locate(): Promise<PlaceInfo> {
   return new Promise((ok, no) => {
     if (!navigator.geolocation) return no(new Error("This browser can’t share your location. Type your pincode"));
     navigator.geolocation.getCurrentPosition(
-      (p) => ask<{ places: PlaceInfo[] }>(`/api/place?lat=${p.coords.latitude.toFixed(4)}&lng=${p.coords.longitude.toFixed(4)}`).then((r) => ok(r.places[0]), no),
+      ({ coords: c }) => askEither<{ places: PlaceInfo[] }>(`/api/place?lat=${c.latitude.toFixed(4)}&lng=${c.longitude.toFixed(4)}`, async () => ({ places: [await placeAt(+c.latitude.toFixed(4), +c.longitude.toFixed(4))] })).then((r) => ok(r.places[0]), no),
       () => no(new Error("Location is off for this site. Type your pincode instead")), { timeout: 10_000, maximumAge: 300_000 });
   });
+}
+
+const SHELF = "cravelink.shops";
+/** Shops found once are kept on this device for a week, so a favourite place opens at once and survives an outage. */
+async function shopsFor(lat: number, lng: number): Promise<RawShop[]> {
+  const key = `${lat},${lng}`;
+  let shelf: [string, number, RawShop[]][] = [];
+  try { shelf = JSON.parse(localStorage.getItem(SHELF) ?? "[]"); } catch { /* start fresh */ }
+  const had = shelf.find((x) => x[0] === key);
+  if (had && Date.now() - had[1] < 604_800_000) return had[2];
+  try {
+    const { shops } = await askEither<{ shops: RawShop[] }>(`/api/shops?lat=${lat}&lng=${lng}`, async () => ({ shops: await shopsNear(lat, lng) }));
+    if (shops.length) try { localStorage.setItem(SHELF, JSON.stringify([[key, Date.now(), shops], ...shelf.filter((x) => x[0] !== key)].slice(0, 6))); } catch { /* storage is full or off */ }
+    return shops;
+  } catch (e) { if (had) return had[2]; throw e; }
 }
 
 export async function setPlace(p: PlaceInfo, quiet = false) {
@@ -117,7 +141,7 @@ export async function setPlace(p: PlaceInfo, quiet = false) {
   set({ place, placeBusy: true, placeError: null, recent, options: {}, lane: null, ...(moved ? { cart: [], cartOpen: false, order: null, view: state.view === "order" ? "crave" : state.view } : {}) });
   save();
   try {
-    const { shops } = await ask<{ shops: RawShop[] }>(`/api/shops?lat=${p.lat.toFixed(3)}&lng=${p.lng.toFixed(3)}`);
+    const shops = await shopsFor(+p.lat.toFixed(3), +p.lng.toFixed(3));
     if (t !== placeTicket) return;
     client.layer("nearby_shops", `Load real places around ${p.pin ?? p.name}`, { lat: p.lat, lng: p.lng, source: "OpenStreetMap" }, { shops: shops.length, nearest: shops.slice(0, 5).map((s) => s.name) });
     set({ place: { ...place, shops: shops.map((s) => ({ id: s.id, name: s.name, kind: s.kind, street: s.street, at: { lat: s.lat, lng: s.lng } })) }, placeBusy: false });
@@ -238,7 +262,7 @@ export function dropCraving(id: DishId) {
 async function fetchPhoto(id: DishId) {
   const d = getDish(id);
   if (d.photo) return;
-  const p = await ask<{ image?: string }>(`/api/dish?q=${encodeURIComponent(d.name)}`).catch(() => null);
+  const p = await askEither<{ image?: string }>(`/api/dish?q=${encodeURIComponent(d.name)}`, () => dishPhoto(d.name)).catch(() => null);
   if (p?.image) { givePhoto(id, p.image); set({ cravings: [...state.cravings], wishes: [...state.wishes] }); }
 }
 
