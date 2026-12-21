@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "skills": {
+    "fontpool-typography": {
+      "source": "travisvaleri/fontpool",
+      "sourceType": "github",
+      "skillPath": "SKILL.md",
+      "computedHash": "0a15e8ded3e762f2ada012f9d2341b710f8b50b0ee34ae22907ee152a003c0e7"
+    },
+    "impeccable": {
+      "source": "pbakaus/impeccable",
+      "sourceType": "github"
+    },
+    "stageshow": {
+      "source": "benjitaylor/skills",
+      "sourceType": "github",
+      "skillPath": "stageshow/SKILL.md",
+      "computedHash": "e61d752c729645bd4b96fb8dd6e31769aaaf0c4b409fd4bfc7ef8be79af84774"
+    },
+    "taste-copywriting": {
+      "source": "leonxlnx/taste-skill",
+      "sourceType": "github"
+    },
+    "unslop": {
+      "source": "heydamir/unslop",
+      "sourceType": "github",
+      "skillPath": "skills/unslop/SKILL.md",
+      "computedHash": "e952d4abfa71deab1f79f0fdd92c90df655db038ccd00af4ae07060a8b6f783d"
+    },
+    "design-taste-frontend": {
+      "source": "leonxlnx/taste-skill",
+      "sourceType": "github"
+    }
+  }
+}

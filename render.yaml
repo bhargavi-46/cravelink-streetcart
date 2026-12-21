@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: cravelink-streetcart
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: SITE_PASSWORD
+        sync: false
