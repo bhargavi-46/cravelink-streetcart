@@ -1,6 +1,6 @@
 # Swiggy Campus: CraveLink × StreetCart
 
-Student prototype for Swiggy's Food for Thought Challenge 2.0. It runs on made-up sandbox data and is not a Swiggy product. Keep the repo private and don't share it publicly without Swiggy's approval.
+Student prototype for Swiggy's Food for Thought Challenge 2.0. It runs on made-up sandbox data and is not a Swiggy product. The competition rules don't allow sharing it publicly without Swiggy's approval, so lock the hosted sites before submitting.
 
 ## Run it
 
@@ -41,7 +41,9 @@ Copy `.env.example` to `.env.local`, set `SWIGGY_MCP_PROXY_URL`, restart, then c
 
 ## Deploy it
 
-Both hosts need `SITE_PASSWORD`. Until it is set, the hosted site answers "This site is closed". When the browser asks to sign in, type any username and that password.
+The password is controlled by `LOCKED` in `proxy.ts`. It is `false` now, so anyone with the link can open the site. Set it to `true` and push to ask for the password.
+
+When locked, both hosts need `SITE_PASSWORD`. Until it is set, the hosted site answers "This site is closed". When the browser asks to sign in, type any username and that password.
 
 - **Vercel**: import the GitHub repo, add `SITE_PASSWORD` under Environment Variables, deploy.
 - **Render**: New, Blueprint, pick the repo. It reads `render.yaml` and asks for `SITE_PASSWORD`.

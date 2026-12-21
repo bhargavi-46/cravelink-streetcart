@@ -1,10 +1,15 @@
 import type { NextRequest } from "next/server";
 
+/** The password switch for the hosted sites: false lets anyone with the link in, true asks for SITE_PASSWORD. */
+const LOCKED: boolean = false;
+
 /**
- * Asks for SITE_PASSWORD on every request, because the competition rules forbid sharing this publicly.
+ * While LOCKED, asks for SITE_PASSWORD on every request. The competition rules forbid sharing this publicly
+ * without Swiggy's approval, so set LOCKED to true before submitting.
  * On Vercel or Render the site stays closed until the password is set. On your own computer it is open.
  */
 export function proxy(request: NextRequest) {
+  if (!LOCKED) return;
   const password = process.env.SITE_PASSWORD;
   if (!password) {
     if (!process.env.VERCEL && !process.env.RENDER) return;
