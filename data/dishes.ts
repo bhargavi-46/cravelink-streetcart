@@ -1,80 +1,65 @@
 import type { DishId, Temp } from "@/lib/types";
+import { DISH_ROWS, INGREDIENT_ROWS } from "./catalogue";
+import { COUSINS } from "./cousins";
 
-export interface DishInfo {
+export interface Dish {
   id: DishId;
   name: string;
-  /** Longest phrases first, so "cold coffee" wins over "coffee". */
   words: string[];
-  flavour: string[];
-  texture: string[];
-  ingredients: string[];
+  group: string;
   temp: Temp;
+  veg: boolean;
+  /** Sold both ways, like momos. */
+  either: boolean;
+  prep: number;
+  price: number;
+  ingredients: string[];
+  photo?: string;
+  /** Set when the dish came from the person's own words, not from our list. */
+  custom?: true;
 }
+export interface Ingredient { name: string; size: string; price: number }
 
-export const DISHES: Record<DishId, DishInfo> = {
-  momos: {
-    id: "momos",
-    name: "Tandoori momos",
-    words: ["tandoori momos", "tandoori momo", "momos", "momo", "dumplings", "मोमोज", "मोमो"],
-    flavour: ["Smoky", "Spicy"],
-    texture: ["Charred outside", "Hot"],
-    ingredients: ["Flour wrapper", "Paneer or chicken", "Hung curd", "Red chutney"],
-    temp: "hot",
-  },
-  shake: {
-    id: "shake",
-    name: "Iced chocolate shake",
-    words: ["iced chocolate", "chocolate shake", "thick shake", "cold chocolate", "milkshake", "shake", "शेक"],
-    flavour: ["Chocolate", "Sweet"],
-    texture: ["Thick", "Ice cold"],
-    ingredients: ["Milk", "Cocoa", "Ice cream", "Ice"],
-    temp: "cold",
-  },
-  biryani: {
-    id: "biryani",
-    name: "Dum biryani",
-    words: ["dum biryani", "chicken biryani", "biryani", "biriyani", "बिरयानी"],
-    flavour: ["Spiced", "Savoury"],
-    texture: ["Fluffy rice", "Hot"],
-    ingredients: ["Basmati rice", "Fried onion", "Curd", "Whole spices"],
-    temp: "hot",
-  },
-  bhurji: {
-    id: "bhurji",
-    name: "Paneer bhurji bowl",
-    words: ["paneer bhurji", "bhurji", "पनीर भुर्जी", "भुर्जी"],
-    flavour: ["Buttery", "Mild spice"],
-    texture: ["Soft crumble", "Hot"],
-    ingredients: ["Paneer", "Onion", "Tomato", "Butter"],
-    temp: "hot",
-  },
-  roll: {
-    id: "roll",
-    name: "Paneer kathi roll",
-    words: ["kathi roll", "kaathi roll", "frankie", "roll", "रोल"],
-    flavour: ["Tangy", "Spicy"],
-    texture: ["Crisp paratha", "Hot"],
-    ingredients: ["Paratha", "Paneer", "Onion", "Green chutney"],
-    temp: "hot",
-  },
-  coffee: {
-    id: "coffee",
-    name: "Cold coffee",
-    words: ["cold coffee", "iced coffee", "frappe", "coffee", "कॉफी"],
-    flavour: ["Coffee", "Sweet"],
-    texture: ["Frothy", "Ice cold"],
-    ingredients: ["Milk", "Instant coffee", "Sugar", "Ice"],
-    temp: "cold",
-  },
-  brownie: {
-    id: "brownie",
-    name: "Walnut brownie",
-    words: ["brownie", "dessert", "cake", "ब्राउनी"],
-    flavour: ["Chocolate", "Nutty"],
-    texture: ["Fudgy", "Room temperature"],
-    ingredients: ["Cocoa", "Butter", "Walnut", "Flour"],
-    temp: "cold",
-  },
-};
+export const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9\u0900-\u097f]+/g, "-").replace(/^-|-$/g, "");
+const rows = (s: string) => s.trim().split("\n").map((r) => r.split("|"));
 
-export const DISH_IDS = Object.keys(DISHES) as DishId[];
+export const DISHES: Dish[] = rows(DISH_ROWS).map(([name, words, group, temp, veg, prep, price, , ingredients]) => ({
+  id: slug(name), name, words: [name.toLowerCase(), ...words.split(",")], group, temp: temp === "c" ? "cold" : "hot",
+  veg: veg !== "n", either: veg === "b", prep: +prep, price: +price, ingredients: ingredients.split(","), photo: `/food/${slug(name)}.webp`,
+}));
+export const INGREDIENTS = new Map(rows(INGREDIENT_ROWS).map(([name, size, price]) => [name, { name, size, price: +price } as Ingredient]));
+
+const capital = (s: string) => s[0].toUpperCase() + s.slice(1);
+const cousins: Dish[] = COUSINS.trim().split(/[\n,]/).map((c) => {
+  const words = c.replace("!", "").trim().split("=");
+  const base = DISHES.find((d) => d.words.includes(words[0]))!;
+  return { ...base, id: slug(words[0]), name: capital(words[0]), words, veg: !c.includes("!"), either: false, ingredients: [], photo: undefined };
+});
+const taken = new Set(cousins.flatMap((c) => c.words));
+for (const d of DISHES) d.words = d.words.filter((w) => !taken.has(w));
+/** Every dish the app knows by name. DISHES are the ones with their own photo and ingredients. */
+export const KNOWN: Dish[] = [...DISHES, ...cousins];
+
+const byId = new Map(KNOWN.map((d) => [d.id, d]));
+export const givePhoto = (id: DishId, photo: string) => { const d = byId.get(id); if (d) byId.set(id, { ...d, photo }); };
+
+/** Turns any words into a dish, so nothing someone craves is ever refused. */
+export function customDish(name: string): Dish {
+  const id = `x-${slug(name)}`;
+  const had = byId.get(id);
+  const cold = /\b(cold|iced?|chilled|frozen|juice|shake|lassi|soda|kulfi|salad)\b/i.test(name);
+  const dish: Dish = had ?? { id, name: capital(name), words: [name.toLowerCase()], group: "any", temp: cold ? "cold" : "hot", veg: !/chicken|mutton|fish|egg|prawn|pork|beef|crab|duck|lamb/i.test(name), either: false, prep: 12, price: 180, ingredients: [], custom: true };
+  byId.set(id, dish);
+  return dish;
+}
+export const getDish = (id: DishId): Dish => byId.get(id) ?? customDish(id.replace(/^x-/, "").replace(/-/g, " "));
+
+export const SHELVES: { id: string; label: string; groups: string[] }[] = [
+  { id: "all", label: "Everything", groups: [] },
+  { id: "street", label: "Street and snacks", groups: ["street", "snack", "roll", "momo", "egg"] },
+  { id: "rice", label: "Biryani and curries", groups: ["biryani", "north", "thali", "kebab", "seafood"] },
+  { id: "south", label: "South Indian and breakfast", groups: ["south", "breakfast"] },
+  { id: "world", label: "Noodles, burgers, pizza", groups: ["chinese", "asian", "burger", "pizza", "italian", "mexican", "continental", "cafe", "healthy"] },
+  { id: "sweet", label: "Sweets and bakes", groups: ["sweet", "bakery", "dessert", "icecream"] },
+  { id: "drinks", label: "Drinks", groups: ["coffee", "tea", "shake", "drink"] },
+];

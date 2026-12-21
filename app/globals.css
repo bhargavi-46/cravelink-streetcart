@@ -4,47 +4,63 @@
 
 @theme {
   --color-*: initial;
-  --color-canvas: #faf8f4;
-  --color-surface: #ffffff;
-  --color-well: #f3efea;
-  --color-line: #e8e2d9;
-  --color-flame: #fc8019;
-  --color-flame-press: #ec7410;
-  --color-flame-wash: #fff0e2;
-  --color-ink: #1a1816;
-  --color-slate: #6e675f;
-  --color-herb: #1ba672;
-  --color-herb-ink: #0b6b4a;
-  --color-herb-wash: #e7f5ee;
-  --color-brick: #a8341c;
-  --font-sans: var(--font-instrument), system-ui, sans-serif;
-  --font-head: var(--font-jakarta), system-ui, sans-serif;
-  --font-mono: var(--font-jetbrains), ui-monospace, monospace;
+  --color-white: #ffffff;
+  --color-paper: #ffffff;
+  --color-tray: #f4f3f1;
+  --color-line: #e2e0dc;
+  --color-flame: #ff5a0a;
+  --color-flame-deep: #d94400;
+  --color-flame-wash: #ffeee4;
+  --color-ink: #1c1512;
+  --color-soot: #67605b;
+  --color-leaf: #0c7a43;
+  --color-leaf-wash: #e5f4ea;
+  --color-chilli: #b3261e;
+  --color-chilli-wash: #fcebe9;
+  --font-sans: var(--font-anek), var(--font-anek-deva), system-ui, sans-serif;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @layer base {
-  body { background: var(--color-canvas); color: var(--color-ink); font-family: var(--font-sans); font-size: 14px; line-height: 20px; }
-  h1, h2, h3, button, select, label, summary { font-family: var(--font-head); }
-  button, select, summary, label[for] { cursor: pointer; }
+  html { scroll-padding-top: 5rem; }
+  body { background: var(--color-paper); color: var(--color-ink); font-family: var(--font-sans); font-size: 17px; line-height: 1.45; font-feature-settings: "tnum" 0; }
+  h1, h2, h3 { text-wrap: balance; font-weight: 700; font-stretch: 88%; letter-spacing: -0.012em; line-height: 1.08; }
+  button, summary, label[for] { cursor: pointer; }
   button:disabled { cursor: not-allowed; }
-  ::selection { background: #ffd9b5; color: var(--color-ink); }
-  :focus-visible { outline: 2px solid var(--color-ink); outline-offset: 2px; }
-  * { scrollbar-width: thin; scrollbar-color: #d3cabd transparent; }
-  textarea, input { caret-color: var(--color-flame); }
-  h1, h2 { text-wrap: balance; }
+  ::selection { background: #ffc9a8; color: var(--color-ink); }
+  :focus-visible { outline: 3px solid var(--color-ink); outline-offset: 2px; border-radius: 6px; }
+  * { scrollbar-width: thin; scrollbar-color: #c9c4be transparent; }
+  input { caret-color: var(--color-flame); }
+  /* Long shop names must shorten, never push a row off the screen. */
+  .grid > * { min-width: 0; }
 }
 
-@utility num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
-@utility press { transition: background-color 150ms, border-color 150ms, color 150ms, transform 100ms; &:active:not(:disabled) { transform: scale(0.98); } }
+@utility tnum { font-variant-numeric: tabular-nums; }
+@utility press { transition: background-color 160ms, border-color 160ms, color 160ms, transform 120ms; &:active:not(:disabled) { transform: scale(0.98); } }
+@utility page { width: 100%; max-width: 1240px; margin-inline: auto; padding-inline: clamp(16px, 4vw, 40px); }
 
-@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
-@keyframes sheet { from { transform: translateY(100%); } }
-@keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
-.rise { animation: rise 240ms var(--ease-out); }
-.sheet { animation: sheet 280ms var(--ease-out); }
-.draw { stroke-dasharray: 1; animation: draw 900ms var(--ease-out) both; }
+@keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+@keyframes slide { from { transform: translateX(100%); } }
+@keyframes scan { from { transform: translateY(-100%); } to { transform: translateY(420%); } }
+.rise { animation: rise 320ms var(--ease-out) both; }
+.slide { animation: slide 300ms var(--ease-out); }
+.scan { animation: scan 1.5s ease-in-out infinite alternate; }
+.none-scroll { scrollbar-width: none; }
+
+/* Map */
+.maplibregl-map { font: inherit; }
+.maplibregl-ctrl-attrib { font-size: 11px; }
+.pin { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 99px; background: var(--color-ink); color: #fff; font-weight: 700; font-size: 15px; line-height: 1; border: 2px solid #fff; box-shadow: 0 2px 8px rgb(28 21 18 / 0.35); }
+.pin.small { width: 14px; height: 14px; background: var(--color-flame); }
+.pin.home { background: var(--color-flame); color: var(--color-ink); }
+.pin.rider { width: 38px; height: 38px; background: var(--color-flame); color: var(--color-ink); }
+.pin-label { position: absolute; top: calc(100% + 3px); left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--color-ink); text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 4px #fff, 0 0 5px #fff; }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; }
+  *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
 }
+
+/* Small pins sit close together, so their names show on hover. */
+.pin.small .pin-label { opacity: 0; transition: opacity 120ms; }
+.pin.small:hover { z-index: 6; }
+.pin.small:hover .pin-label { opacity: 1; }

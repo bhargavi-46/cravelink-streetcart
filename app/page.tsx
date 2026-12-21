@@ -1,5 +1,5 @@
-import { Stage } from "@/components/stage";
+import { App } from "@/components/app";
 
 export default function Page() {
-  return <Stage />;
+  return <App />;
 }

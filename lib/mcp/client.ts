@@ -1,4 +1,4 @@
-import type { Campus, Mode, ServerId, TraceEntry } from "../types";
+import type { Mode, Place, ServerId, TraceEntry } from "../types";
 import { LIVE_READ_TOOLS, type Envelope, type RpcRequest, type RpcResponse, type ToolArgs, type ToolName } from "./contract";
 import { sandbox } from "./sandbox";
 
@@ -7,7 +7,7 @@ type OnTrace = (entry: TraceEntry) => void;
 
 let seq = 0;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const latency = () => 180 + Math.round(Math.random() * 270);
+const latency = () => 20 + Math.round(Math.random() * 40);
 
 export function wrap(id: number, env: Envelope): RpcResponse {
   const text = env.success ? env.message ?? "OK" : env.error?.message ?? "Request failed";
@@ -25,7 +25,7 @@ export function unwrap(res: RpcResponse): Envelope {
 }
 
 export function createClient(getMode: () => Mode, onTrace: OnTrace) {
-  async function call<T, N extends ToolName = ToolName>(server: ServerId, name: N, args: ToolArgs[N], campus: Campus, purpose: string): Promise<CallResult<T>> {
+  async function call<T, N extends ToolName = ToolName>(server: ServerId, name: N, args: ToolArgs[N], place: Place, purpose: string): Promise<CallResult<T>> {
     const request: RpcRequest = { jsonrpc: "2.0", id: ++seq, method: "tools/call", params: { name, arguments: args } };
     const base = { server, tool: name, purpose, request } as const;
 
@@ -51,9 +51,8 @@ export function createClient(getMode: () => Mode, onTrace: OnTrace) {
     onTrace(entry);
     const ms = latency();
     await wait(ms);
-    const env = sandbox(name, args, campus);
-    const gated = !env.success && server === "im" && name === "search_products";
-    onTrace({ ...entry, status: env.success ? "ok" : gated ? "gated" : "error", ms, response: wrap(request.id, env) });
+    const env = sandbox(name, args, place);
+    onTrace({ ...entry, status: env.success ? "ok" : "error", ms, response: wrap(request.id, env) });
     return env.success ? { ok: true, data: env.data as T, source: "sandbox" } : { ok: false, error: env.error?.message, source: "sandbox" };
   }
 

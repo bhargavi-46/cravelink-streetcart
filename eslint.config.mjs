@@ -12,6 +12,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Other people's code: design skills and the map's worker file.
+    ".claude/**",
+    "public/map/**",
   ]),
 ]);
 

@@ -9,7 +9,9 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "heic-to": "^1.6.7",
     "lucide-react": "^1.94.0",
+    "maplibre-gl": "^6.23.0",
     "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1"

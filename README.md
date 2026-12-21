@@ -1,6 +1,10 @@
-# Swiggy Campus: CraveLink × StreetCart
+# CraveLink × StreetCart
 
-Student prototype for Swiggy's Food for Thought Challenge 2.0. It runs on made-up sandbox data and is not a Swiggy product. The competition rules don't allow sharing it publicly without Swiggy's approval, so lock the hosted sites before submitting.
+Student prototype for Swiggy's Food for Thought Challenge 2.0. It is not a Swiggy product. The competition rules don't allow sharing it publicly without Swiggy's approval, so lock the hosted sites before submitting.
+
+**CraveLink** turns something you saw into something you can eat. Paste a link to a Reel, Short or food page, drop a photo or a saved video, type it with typos, or say it in English, Hindi or a mix. The app works out the dish and finds it near any pincode, town or college in India, or lists the ingredients if you'd rather cook.
+
+**StreetCart** takes up to five people's cravings and looks for shops within 400 m of each other, so one rider can collect everything. It plans the stops and tells each kitchen when to start.
 
 ## Run it
 
@@ -10,34 +14,37 @@ Student prototype for Swiggy's Food for Thought Challenge 2.0. It runs on made-u
 
 Open http://localhost:3000. Use `npm run dev` while editing.
 
-## Demo keys
+## A good demo
 
-| Key | Does |
+1. Paste a YouTube Short about food into the box. Add a second dish if the video shows only one.
+2. Change the place at the top to a busy pincode such as 560034.
+3. Press **Plan the trip** to see the shops, the street route and the fees.
+4. Put it in one cart and place a test order to watch the rider move.
+5. Open **How it works** at the bottom of the page to show each step and the matching Swiggy tool call.
+
+## What is real and what is estimated
+
+| Part | Where it comes from |
 | --- | --- |
-| 1, 2, 3 | Start a scenario |
-| N or → | Play the next step |
-| I | Show or hide the inspector |
-| R | Restart |
-| Ctrl or Cmd + . | Hide the controls for recording |
+| Places and pincodes | India Post pincode data and OpenStreetMap |
+| Shops, their names and distances | OpenStreetMap, looked up live |
+| Map and street route | OpenFreeMap and OSRM |
+| Link titles, captions and pictures | The page itself, or YouTube's public preview |
+| Dish photos | Wikimedia Commons, credited at `/credits` |
+| **Menus** | **Guessed** from the shop's name and type. Each result says "Known for this", "Likely on the menu" or "Menu not known" |
+| **Prices, fees and times** | **Estimates**, shown with `~` |
+| **Orders** | **Tests.** Nothing is charged and no shop is contacted |
 
-You can also ignore the script and use the phone by hand.
+Things it can't do:
 
-1. **Reel to order** (Diu 362520): Reel, two dishes, Instamart not served, local side, StreetCart, order.
-2. **Photo to kettle** (Bengaluru 560034): photo, full kitchen, Kettle only swaps, Instamart basket, order.
-3. **Three roommates** (Diu 362520): ₹636 on three carts against ₹537 on one StreetCart, cold item picked up last.
+- Swiggy's own menus and prices need partner access, so the app links to a Swiggy search instead.
+- Private Instagram posts can't be read. The app asks which dish it is.
+- It doesn't recognise food inside a photo. It reads the file name and any words that came with the picture, and asks if those don't say.
+- One rider for several shops isn't something Swiggy's tools offer today. That step would run inside Swiggy.
 
-## What is real and what is simulated
+## Try Swiggy live
 
-- **MCP calls** use Swiggy's documented tool names, arguments and response shapes. Sandbox mode answers them on the device.
-- **StreetCart bundling, the 400 m check and prep timing** are our own layer. Swiggy's MCP allows one restaurant per cart and returns no shop coordinates, so these steps would run inside Swiggy.
-- **The Instamart gate** comes from a failed product search, because there is no serviceability tool.
-- **Shops, prices, fees and times** are invented. The two inputs under "What Swiggy keeps per room" are guesses you can change.
-- **Photos** are shortlisted by colour, then the student picks the dish. No image recognition runs.
-- **Reel links** outside the samples can't be read, so the app asks which dish it is.
-
-## Live search
-
-Copy `.env.example` to `.env.local`, set `SWIGGY_MCP_PROXY_URL`, restart, then choose Live search in the top bar. Only searches go live. The server refuses cart and order tools, so a demo can't place a real order. If a live call fails, the sandbox answers and both attempts show in the trace.
+Copy `.env.example` to `.env.local`, set `SWIGGY_MCP_PROXY_URL` and restart. Then open **How it works** and choose **Try Swiggy live**. Only searches go live. The server refuses cart and order tools, so a demo can't place a real order.
 
 ## Deploy it
 
@@ -50,9 +57,12 @@ When locked, both hosts need `SITE_PASSWORD`. Until it is set, the hosted site a
 
 ## Where things are
 
-- `lib/plan.ts`: fees, route order and prep timing
-- `lib/parse.ts`: Hinglish parser
-- `lib/mcp/`: client, sandbox and response shapes
-- `lib/store.ts`: app state and the three scenarios
-- `data/`: shops, dishes, recipes and samples
-- `components/`: phone screens, director bar and inspector
+- `app/api/`: link reader, picture loader, place search, nearby shops, dish photos and the Swiggy connection
+- `lib/parse.ts`: finds dishes in captions, typed words and speech
+- `lib/shops.ts`: decides which shops may sell a dish
+- `lib/plan.ts`: fees, route order and kitchen timing
+- `lib/mcp/`: Swiggy tool names, arguments and response shapes
+- `lib/store.ts`: app state
+- `data/catalogue.ts` and `data/cousins.ts`: about 300 dishes. Anything else still works as its own dish
+- `components/`: the screens
+- `scripts/photos.mjs`: downloads the dish photos and their credits

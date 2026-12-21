@@ -1,36 +1,17 @@
-import type { Campus, Shop } from "./types";
+import type { LatLng, Place, Shop } from "./types";
 
-const M_PER_DEG = 111_195;
-
-export function shopLatLng(campus: Campus, xy: { x: number; y: number }) {
-  const { lat, lng } = campus.origin;
-  return {
-    lat: +(lat + xy.y / M_PER_DEG).toFixed(6),
-    lng: +(lng + xy.x / (M_PER_DEG * Math.cos((lat * Math.PI) / 180))).toFixed(6),
-  };
-}
-
-export function haversine(a: { lat: number; lng: number }, b: { lat: number; lng: number }) {
+export function metres(a: LatLng, b: LatLng) {
   const r = Math.PI / 180;
-  const h =
-    Math.sin(((b.lat - a.lat) * r) / 2) ** 2 +
-    Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(((b.lng - a.lng) * r) / 2) ** 2;
+  const h = Math.sin(((b.lat - a.lat) * r) / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(((b.lng - a.lng) * r) / 2) ** 2;
   return 2 * 6_371_000 * Math.asin(Math.sqrt(h));
 }
-
-export function metresBetween(campus: Campus, a: Shop, b: Shop) {
-  if (!a.xy || !b.xy) return Infinity;
-  return haversine(shopLatLng(campus, a.xy), shopLatLng(campus, b.xy));
-}
-
-export function metresToHostel(campus: Campus, shop: Shop) {
-  if (!shop.xy) return Infinity;
-  return haversine(shopLatLng(campus, shop.xy), shopLatLng(campus, campus.hostelXy));
-}
+export const between = (a: Shop, b: Shop) => (a.at && b.at ? metres(a.at, b.at) : Infinity);
+export const toDoor = (place: Pick<Place, "at">, s: Shop) => (s.at ? metres(s.at, place.at) : Infinity);
 
 /** Widest gap between any two shops. */
-export function laneSpan(campus: Campus, shops: Shop[]) {
+export function span(shops: Shop[]) {
   let max = 0;
-  for (let i = 0; i < shops.length; i++) for (let j = i + 1; j < shops.length; j++) max = Math.max(max, metresBetween(campus, shops[i], shops[j]));
+  for (let i = 0; i < shops.length; i++) for (let j = i + 1; j < shops.length; j++) max = Math.max(max, between(shops[i], shops[j]));
   return max;
 }
+export const far = (m: number) => (!Number.isFinite(m) ? "" : m < 950 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : `${(m / 1000).toFixed(m < 9950 ? 1 : 0)} km`);

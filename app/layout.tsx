@@ -1,21 +1,21 @@
 import type { Metadata, Viewport } from "next";
-import { Instrument_Sans, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
+import { Anek_Devanagari, Anek_Latin } from "next/font/google";
 import "./globals.css";
 
-const jakarta = Plus_Jakarta_Sans({ variable: "--font-jakarta", subsets: ["latin", "latin-ext"] });
-const instrument = Instrument_Sans({ variable: "--font-instrument", subsets: ["latin", "latin-ext"] });
-const mono = JetBrains_Mono({ variable: "--font-jetbrains", subsets: ["latin", "latin-ext"], adjustFontFallback: false });
+/** Anek is drawn in India by Ek Type, so English, Hindi and the rupee sign share one design. */
+const anek = Anek_Latin({ variable: "--font-anek", subsets: ["latin", "latin-ext"], axes: ["wdth"] });
+const deva = Anek_Devanagari({ variable: "--font-anek-deva", subsets: ["devanagari"], axes: ["wdth"], preload: false });
 
 export const metadata: Metadata = {
-  title: "Swiggy Campus: CraveLink × StreetCart",
-  description: "Student prototype for Food for Thought Challenge 2.0. Sandbox data, not a Swiggy product.",
+  title: "CraveLink: see it, find it nearby",
+  description: "Paste a Reel, drop a photo or say a dish, and find it near any pincode in India. Student prototype, not a Swiggy product.",
   robots: { index: false, follow: false },
 };
-export const viewport: Viewport = { themeColor: "#FAF8F4" };
+export const viewport: Viewport = { themeColor: "#FF5A0A" };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en-IN" className={`${jakarta.variable} ${instrument.variable} ${mono.variable} antialiased`}>
+    <html lang="en-IN" className={`${anek.variable} ${deva.variable} antialiased`}>
       <body>{children}</body>
     </html>
   );
