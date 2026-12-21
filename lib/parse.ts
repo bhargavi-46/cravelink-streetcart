@@ -62,6 +62,8 @@ export function readDishes(raw: string, { typed = false, max = 3 } = {}): Cravin
   let hits = scan(text);
   const strong = hits.filter((h) => !h.weak);
   if (!typed && strong.length) hits = strong;
+  // "Paneer momos #momos" is one dish, not two.
+  if (!typed) hits = hits.filter((h) => !hits.some((x) => x.dish.plain?.some((w) => h.dish.words.includes(w))));
   const seen = new Map<DishId, Craving>();
   for (const h of hits) {
     if (seen.has(h.dish.id)) continue;

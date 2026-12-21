@@ -47,13 +47,13 @@ const VEG_ONLY = /\bveg\b|vegetarian|jain|sweet|mith?ai|bhoj|annapurna|iyengar|u
 function fitOf(shop: Shop, dish: Dish): Fit | null {
   if (!dish.veg && VEG_ONLY.test(shop.name) && !/non.?veg/i.test(shop.name)) return null;
   const name = shop.name.toLowerCase();
-  if (dish.words.some((w) => w.length > 3 && name.includes(w))) return "sure";
+  if ([...dish.words, ...(dish.plain ?? [])].some((w) => w.length > 3 && name.includes(w))) return "sure";
   const chain = CHAINS.find(([re]) => re.test(shop.name));
   if (chain) return chain[1].includes(dish.group) ? "likely" : null;
   if (dish.custom) return ["restaurant", "food_court"].includes(shop.kind) ? "ask" : null;
   const said = NAMES.flatMap(([re, g]) => (re.test(shop.name) ? g : []));
   if (said.includes(dish.group)) return "likely";
-  if (said.length && !said.some((g) => BROAD.has(g)) && shop.kind !== "cafe") return null;
+  if (said.length && !(shop.kind === "restaurant" && said.some((g) => BROAD.has(g))) && shop.kind !== "cafe") return null;
   return (KINDS[shop.kind] ?? []).includes(dish.group) ? "likely" : null;
 }
 

@@ -15,6 +15,8 @@ export interface Dish {
   price: number;
   ingredients: string[];
   photo?: string;
+  /** For a variation, the plain names it contains: "momo" for paneer momos. */
+  plain?: string[];
   /** Set when the dish came from the person's own words, not from our list. */
   custom?: true;
 }
@@ -33,7 +35,7 @@ const capital = (s: string) => s[0].toUpperCase() + s.slice(1);
 const cousins: Dish[] = COUSINS.trim().split(/[\n,]/).map((c) => {
   const words = c.replace("!", "").trim().split("=");
   const base = DISHES.find((d) => d.words.includes(words[0]))!;
-  return { ...base, id: slug(words[0]), name: capital(words[0]), words, veg: !c.includes("!"), either: false, ingredients: [], photo: undefined };
+  return { ...base, id: slug(words[0]), name: capital(words[0]), words, plain: base.words.filter((w) => !words.includes(w) && words[0].includes(w)), veg: !c.includes("!"), either: false, ingredients: [], photo: undefined };
 });
 const taken = new Set(cousins.flatMap((c) => c.words));
 for (const d of DISHES) d.words = d.words.filter((w) => !taken.has(w));
