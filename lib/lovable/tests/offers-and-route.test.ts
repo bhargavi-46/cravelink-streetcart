@@ -41,16 +41,23 @@ describe("one rider's route", () => {
     expect(route(lateMomos).stops[0]!.id).toBe("biryani");
     expect(lateMomos.notes).toHaveLength(1);
   });
-  it("refunds a cancelled shop to UPI first, keeps the fee, and refunds the fee only if nothing is left", () => {
+  it("splits a cancelled shop's refund between UPI and the Mess Wallet as the order was paid, and keeps the fee", () => {
+    // Paid ₹300 by UPI and ₹163 from the wallet: about 65% UPI, 35% wallet.
     const first = cancelStop(order(), "biryani");
-    expect(first.refund).toEqual({ upi: 199, wallet: 0 });
+    expect(first.refund).toEqual({ upi: 129, wallet: 70 });
     expect(route(first.order).stops.map((stop) => stop.id)).toEqual(["momos", "shake"]);
     const second = cancelStop(first.order, "momos");
-    expect(second.refund).toEqual({ upi: 101, wallet: 28 });
+    expect(second.refund).toEqual({ upi: 84, wallet: 45 });
     const third = cancelStop(second.order, "shake");
-    expect(third.refund).toEqual({ upi: 0, wallet: 99 + 36 });
+    expect(third.refund.upi + third.refund.wallet).toBe(99 + 36);
     expect(third.order.refunded).toEqual({ upi: 300, wallet: 163 });
     expect(cancelStop(third.order, "shake").refund).toEqual({ upi: 0, wallet: 0 });
+  });
+
+  it("refunds everything to UPI when no wallet money was used", () => {
+    const plan = planCart([line("biryani", 0, "hot", 14, 199), line("shake", 210, "cold", 3, 99)]);
+    const paidByUpi = startTracking("SC-2", plan, { upi: 334, wallet: 0 }, 0);
+    expect(cancelStop(paidByUpi, "shake").refund).toEqual({ upi: 99, wallet: 0 });
   });
 });
 

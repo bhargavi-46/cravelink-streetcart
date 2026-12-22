@@ -185,8 +185,9 @@ export function delayStop(order: TrackedOrder, shopId: string, minutes: number):
 }
 
 /**
- * A shop cancels its pickup: its items are refunded, to UPI first and then to the Mess Wallet, and the rider
- * carries on with the rest. The delivery fee already paid is never raised; if every shop cancels, it is refunded too.
+ * A shop cancels its pickup: its items are refunded the way the order was paid, split between UPI and the
+ * Mess Wallet in the same proportion, and the rider carries on with the rest. The delivery fee already paid is
+ * never raised; if every shop cancels, it is refunded too. Neither side ever gets back more than it paid.
  */
 export function cancelStop(order: TrackedOrder, shopId: string): { order: TrackedOrder; refund: { upi: number; wallet: number } } {
   const stop = order.stops.find((item) => item.id === shopId);
@@ -196,8 +197,11 @@ export function cancelStop(order: TrackedOrder, shopId: string): { order: Tracke
   const owed = stop.subtotal + (allGone ? order.fees : 0);
   const upiLeft = order.upiPaid - order.refunded.upi;
   const walletLeft = order.walletPaid - order.refunded.wallet;
-  const upi = Math.min(owed, Math.max(0, upiLeft));
-  const wallet = Math.min(owed - upi, Math.max(0, walletLeft));
+  const paid = order.upiPaid + order.walletPaid;
+  const share = paid > 0 ? order.upiPaid / paid : 1;
+  const walletShare = Math.min(Math.max(0, walletLeft), owed - Math.min(Math.max(0, upiLeft), Math.round(owed * share)));
+  const upi = Math.min(Math.max(0, upiLeft), owed - walletShare);
+  const wallet = Math.min(Math.max(0, walletLeft), owed - upi);
   const note = `${stop.name} cancelled its pickup. ${upi + wallet > 0 ? `₹${upi + wallet} refunded${upi ? ` (₹${upi} to UPI` : " ("}${upi && wallet ? ", " : ""}${wallet ? `₹${wallet} to your Mess Wallet` : ""}).` : ""}${allGone ? " Nothing is left to deliver." : " The rider carries on with the rest, and your delivery fee stays the same."}`;
   return {
     order: { ...order, stops, refunded: { upi: order.refunded.upi + upi, wallet: order.refunded.wallet + wallet }, notes: [...order.notes, note] },

@@ -698,6 +698,8 @@ html[data-theme="dark"] .ck-band { border-block: 1px solid var(--line); }
 .ck-panel-head h2 { font-size: 27px; line-height: 1.05; font-weight: 700; font-stretch: 86%; }
 .ck-panel-head p { margin-top: 4px; font-size: 15px; color: var(--soot); }
 .ck-panel-body { display: flex; flex: 1; flex-direction: column; gap: 14px; padding: 16px 20px 24px; overflow-y: auto; overscroll-behavior: contain; }
+/* In a scrolling column, children keep their full height instead of being squeezed (and spilling) when the log grows. */
+.ck-panel-body > *, .ck-drawer-body > * { flex-shrink: 0; }
 .ck-scenarios { list-style: none; border-top: 1px solid var(--line); }
 .ck-scenarios li { border-bottom: 1px solid var(--line); }
 .ck-scenarios button { display: grid; grid-template-columns: 30px minmax(0, 1fr) 18px; align-items: center; gap: 12px; width: 100%; padding: 12px 0; text-align: left; }
@@ -766,6 +768,7 @@ html[data-theme="dark"] .ck-band { border-block: 1px solid var(--line); }
 /* ───────── Shared additions: badges, closed shops, deals ───────── */
 
 .ck-badge { display: inline-grid; place-items: center; min-width: 20px; height: 20px; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--flame); color: var(--on-flame); font-size: 12px; font-weight: 700; text-decoration: none; vertical-align: 2px; }
+.ck-tone-flame .ck-badge { background: var(--ink); color: #fff4ea; }
 .ck-bottomnav-icon { position: relative; display: grid; place-items: center; }
 .ck-bottomnav-icon i { position: absolute; top: -6px; right: -12px; display: grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--flame); color: var(--on-flame); font-size: 11px; font-style: normal; font-weight: 700; }
 .ck-inline-icon { display: inline-block; margin-right: 4px; vertical-align: -2px; }
