@@ -12,7 +12,7 @@ export function Trace() {
   const { trace, traceOpen, mode } = useApp();
   return (
     <Drawer open={traceOpen} close={() => setTrace(false)} title="How it works">
-      <div className="min-h-0 flex-1 overflow-auto px-6 py-5">
+      <div className="min-h-0 flex-1 overflow-auto px-6 pb-5">
         <p>The app speaks to Swiggy the way Swiggy’s own developer tools (MCP) expect. We don’t have partner access yet, so our own server answers those calls in the same format, using real places from OpenStreetMap and estimated prices.</p>
         <div className="mt-4"><Segments label="Where answers come from" value={mode} onChange={setMode} options={[{ id: "sandbox", label: "Our data" }, { id: "live", label: "Try Swiggy live" }]} /></div>
         {mode === "live" && <p className="mt-2 text-[15px] text-soot">Searches go to Swiggy first and fall back to our data. It needs a partner connection on the server. Orders never go live.</p>}

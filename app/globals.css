@@ -2,59 +2,156 @@
 @source "../app";
 @source "../components";
 
-@theme {
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* Two looks from the team's references: warm cream by day, ember-dark by night. Every colour is a token, so both stay in step. */
+:root {
+  --bg: #fbf5ef;
+  --paper: #ffffff;
+  --tray: #f6efe8;
+  --line: #eee3d9;
+  --ink: #221a15;
+  --on-ink: #ffffff;
+  --soot: #6e635b;
+  --flame: #ff6a17;
+  --flame-2: #ff9446;
+  --flame-deep: #c84a00;
+  --flame-wash: #ffeadb;
+  --leaf: #127547;
+  --leaf-wash: #e2f4e9;
+  --chilli: #b3261e;
+  --chilli-wash: #fdebe8;
+  --peach: #ffe6d2;
+  --butter: #fff1c4;
+  --rose: #ffdce6;
+  --mint: #d8f2e6;
+  --sky: #dcecff;
+  --lime: #eef2c6;
+  --shadow: 0 14px 34px -12px rgb(122 62 18 / 0.18), 0 2px 6px rgb(122 62 18 / 0.05);
+  --glow-a: #ffd6bb;
+  --glow-b: #e3ecb4;
+  --glow-c: #ffd3df;
+  --map-filter: none;
+  color-scheme: light;
+}
+[data-theme="dark"] {
+  --bg: #130d0a;
+  --paper: #211713;
+  --tray: #2c201a;
+  --line: #3b2b23;
+  --ink: #fff4ea;
+  --on-ink: #1a120e;
+  --soot: #c8b4a6;
+  --flame: #ff7a1f;
+  --flame-2: #ffc23d;
+  --flame-deep: #ffad66;
+  --flame-wash: #3a2215;
+  --leaf: #5fd49a;
+  --leaf-wash: #163327;
+  --chilli: #ff8a80;
+  --chilli-wash: #3b1814;
+  --peach: #3d2619;
+  --butter: #3a3016;
+  --rose: #3d1f28;
+  --mint: #173329;
+  --sky: #18283b;
+  --lime: #2c3016;
+  --shadow: 0 18px 40px -14px rgb(0 0 0 / 0.7), 0 0 0 1px rgb(255 190 140 / 0.06);
+  --glow-a: #7a2d0b;
+  --glow-b: #3a1a0c;
+  --glow-c: #5a240c;
+  --map-filter: brightness(0.82) saturate(0.85);
+  color-scheme: dark;
+}
+
+@theme inline {
   --color-*: initial;
   --color-white: #ffffff;
-  --color-paper: #ffffff;
-  --color-tray: #f4f3f1;
-  --color-line: #e2e0dc;
-  --color-flame: #ff5a0a;
-  --color-flame-deep: #d94400;
-  --color-flame-wash: #ffeee4;
-  --color-ink: #1c1512;
-  --color-soot: #67605b;
-  --color-leaf: #0c7a43;
-  --color-leaf-wash: #e5f4ea;
-  --color-chilli: #b3261e;
-  --color-chilli-wash: #fcebe9;
-  --font-sans: var(--font-anek), var(--font-anek-deva), system-ui, sans-serif;
+  --color-black: #000000;
+  --color-bg: var(--bg);
+  --color-paper: var(--paper);
+  --color-tray: var(--tray);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-on-ink: var(--on-ink);
+  --color-soot: var(--soot);
+  --color-flame: var(--flame);
+  --color-flame-2: var(--flame-2);
+  --color-flame-deep: var(--flame-deep);
+  --color-flame-wash: var(--flame-wash);
+  --color-leaf: var(--leaf);
+  --color-leaf-wash: var(--leaf-wash);
+  --color-chilli: var(--chilli);
+  --color-chilli-wash: var(--chilli-wash);
+  --color-peach: var(--peach);
+  --color-butter: var(--butter);
+  --color-rose: var(--rose);
+  --color-mint: var(--mint);
+  --color-sky: var(--sky);
+  --color-lime: var(--lime);
+  --font-sans: var(--font-urbanist), var(--font-anek-deva), system-ui, sans-serif;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --shadow-card: var(--shadow);
 }
 
 @layer base {
-  html { scroll-padding-top: 5rem; }
-  body { background: var(--color-paper); color: var(--color-ink); font-family: var(--font-sans); font-size: 17px; line-height: 1.45; font-feature-settings: "tnum" 0; }
-  h1, h2, h3 { text-wrap: balance; font-weight: 700; font-stretch: 88%; letter-spacing: -0.012em; line-height: 1.08; }
+  html { scroll-padding-top: 6rem; background: var(--bg); }
+  body {
+    color: var(--ink); font-family: var(--font-sans); font-size: 17px; line-height: 1.45; font-weight: 500;
+    background:
+      radial-gradient(60vw 46vw at 92% -6%, var(--glow-a), transparent 70%),
+      radial-gradient(52vw 40vw at 6% 4%, var(--glow-b), transparent 70%),
+      radial-gradient(50vw 40vw at 60% 104%, var(--glow-c), transparent 70%),
+      var(--bg);
+    background-attachment: fixed;
+    transition: background-color 300ms, color 300ms;
+  }
+  h1, h2, h3 { text-wrap: balance; font-weight: 800; letter-spacing: -0.025em; line-height: 1.04; }
   button, summary, label[for] { cursor: pointer; }
   button:disabled { cursor: not-allowed; }
-  ::selection { background: #ffc9a8; color: var(--color-ink); }
-  :focus-visible { outline: 3px solid var(--color-ink); outline-offset: 2px; border-radius: 6px; }
-  * { scrollbar-width: thin; scrollbar-color: #c9c4be transparent; }
-  input { caret-color: var(--color-flame); }
+  ::selection { background: var(--flame-2); color: #1a120e; }
+  :focus-visible { outline: 3px solid var(--flame); outline-offset: 3px; border-radius: 10px; }
+  * { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+  input, select { caret-color: var(--flame); }
   /* Long shop names must shorten, never push a row off the screen. */
   .grid > * { min-width: 0; }
 }
 
 @utility tnum { font-variant-numeric: tabular-nums; }
-@utility press { transition: background-color 160ms, border-color 160ms, color 160ms, transform 120ms; &:active:not(:disabled) { transform: scale(0.98); } }
+@utility press { transition: background-color 160ms, border-color 160ms, color 160ms, box-shadow 200ms, transform 140ms var(--ease-out); &:active:not(:disabled) { transform: scale(0.97); } }
 @utility page { width: 100%; max-width: 1240px; margin-inline: auto; padding-inline: clamp(16px, 4vw, 40px); }
+@utility card { background: var(--paper); border-radius: 28px; box-shadow: var(--shadow); }
+/* The orange pill from the references: lit from above, soft glow underneath. */
+@utility fire {
+  color: #fff; background: linear-gradient(180deg, var(--flame-2), var(--flame) 70%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.45), inset 0 -2px 0 rgb(160 50 0 / 0.18), 0 10px 22px -8px color-mix(in srgb, var(--flame) 70%, transparent);
+  &:hover:not(:disabled) { filter: brightness(1.05); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.45), inset 0 -2px 0 rgb(160 50 0 / 0.18), 0 14px 28px -8px color-mix(in srgb, var(--flame) 80%, transparent); }
+  &:disabled { background: var(--line); color: var(--soot); box-shadow: none; }
+}
+[data-theme="dark"] .fire { color: #1a0f08; }
 
-@keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+@keyframes rise { from { opacity: 0; transform: translateY(14px); filter: blur(4px); } }
 @keyframes slide { from { transform: translateX(100%); } }
+@keyframes up { from { transform: translateY(100%); } }
 @keyframes scan { from { transform: translateY(-100%); } to { transform: translateY(420%); } }
-.rise { animation: rise 320ms var(--ease-out) both; }
-.slide { animation: slide 300ms var(--ease-out); }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes float { 50% { transform: translateY(-8px); } }
+.rise { animation: rise 520ms var(--ease-out) both; }
+.slide { animation: slide 340ms var(--ease-out); }
 .scan { animation: scan 1.5s ease-in-out infinite alternate; }
+.turn { animation: spin 22s linear infinite; }
+.float { animation: float 5s ease-in-out infinite; }
 .none-scroll { scrollbar-width: none; }
 
 /* Map */
 .maplibregl-map { font: inherit; }
+.maplibregl-canvas { filter: var(--map-filter); }
 .maplibregl-ctrl-attrib { font-size: 11px; }
-.pin { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 99px; background: var(--color-ink); color: #fff; font-weight: 700; font-size: 15px; line-height: 1; border: 2px solid #fff; box-shadow: 0 2px 8px rgb(28 21 18 / 0.35); }
-.pin.small { width: 14px; height: 14px; background: var(--color-flame); }
-.pin.home { background: var(--color-flame); color: var(--color-ink); }
-.pin.rider { width: 38px; height: 38px; background: var(--color-flame); color: var(--color-ink); }
-.pin-label { position: absolute; top: calc(100% + 3px); left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--color-ink); text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 4px #fff, 0 0 5px #fff; }
+.pin { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 99px; background: #221a15; color: #fff; font-weight: 800; font-size: 15px; line-height: 1; border: 2px solid #fff; box-shadow: 0 4px 12px rgb(28 21 18 / 0.35); }
+.pin.small { width: 14px; height: 14px; background: #ff6a17; }
+.pin.home { background: #ff6a17; color: #fff; }
+.pin.rider { width: 38px; height: 38px; background: #ff6a17; color: #fff; }
+.pin-label { position: absolute; top: calc(100% + 3px); left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 13px; font-weight: 700; color: #221a15; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 4px #fff, 0 0 5px #fff; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }

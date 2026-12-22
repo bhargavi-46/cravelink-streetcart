@@ -7,15 +7,16 @@ import type { MenuItemSummary } from "./mcp/contract";
 import { dishWord, learn } from "./mcp/sandbox";
 import { findUrl, leftover, readCraving, readDishes, wantsVeg, type Craving } from "./parse";
 import { dishPhoto, placeAt, placeForPin, placesNamed, shopsNear, type PlaceInfo, type RawShop } from "./open-data";
-import { LANE_LIMIT_M, billFor, groupLines, pickLane, planRoute } from "./plan";
+import { LANE_LIMIT_M, billFor, groupLines, laneScore, pickLane, planRoute } from "./plan";
 import { matchesFor } from "./shops";
 import type { CartLine, DishId, Match, Mode, Place, Setup, Shop, TraceEntry } from "./types";
+import { ADDON_PRICE, giftLink, hasOffer, loadVault, mint, readGift, saveVault, whatsapp, type Token } from "./vault";
 
 export interface Share { kind: "link" | "photo" | "voice" | "text" | "pick"; source: string; title: string; author?: string; image?: string; href?: string }
 export interface Wish { id: number; who: string; dish: DishId }
-export interface Lane { picks: { wish: Wish; match: Match }[]; spanM: number; fits: boolean }
-export interface Order { id: string; place: Place; lines: CartLine[]; total: number; stage: number; stops: Shop[]; riders: number; groceries: boolean }
-type View = "crave" | "street" | "order";
+export interface Lane { picks: { wish: Wish; match: Match }[]; spanM: number; fits: boolean; options: Record<DishId, Match[]> }
+export interface Order { id: string; place: Place; lines: CartLine[]; total: number; stage: number; stops: Shop[]; riders: number; groceries: boolean; banked: number }
+type View = "crave" | "street" | "order" | "vault";
 
 export interface State {
   ready: boolean;
@@ -45,6 +46,8 @@ export interface State {
   order: Order | null;
   trace: TraceEntry[];
   traceOpen: boolean;
+  vault: Token[];
+  gift: Token | null;
 }
 
 const HOME: PlaceInfo = { name: "Diu", area: "Diu, Daman & Diu", pin: "362520", lat: 20.7144, lng: 70.9874 };
@@ -52,7 +55,7 @@ const initial: State = {
   ready: false, place: null, placeBusy: true, placeError: null, recent: [], view: "crave", mode: "sandbox",
   share: null, phase: "idle", reading: "", note: null, error: null, cravings: [], vegOnly: false, options: {}, path: "order", setup: "kitchen",
   wishes: [{ id: 1, who: "You", dish: "chicken-biryani" }, { id: 2, who: "Roommate", dish: "hakka-noodles" }, { id: 3, who: "Friend", dish: "cold-coffee" }],
-  streetBusy: false, lane: null, cart: [], cartOpen: false, placing: false, orderError: null, order: null, trace: [], traceOpen: false,
+  streetBusy: false, lane: null, cart: [], cartOpen: false, placing: false, orderError: null, order: null, trace: [], traceOpen: false, vault: [], gift: null,
 };
 
 let state = initial;
@@ -103,7 +106,13 @@ export function start() {
     recent = Array.isArray(s.recent) ? s.recent.filter((p) => p?.name && Number.isFinite(p.lat)) : [];
     set({ setup: s.setup ?? "kitchen", cart: Array.isArray(s.cart) ? s.cart : [] });
   } catch { /* start fresh */ }
-  set({ ready: true, recent });
+  const vault = loadVault();
+  const url = new URL(location.href), g = url.searchParams.get("gift");
+  const gift = g ? readGift(g) : null;
+  if (g) { url.searchParams.delete("gift"); history.replaceState(null, "", url); }
+  if (gift && !vault.some((t) => t.code === gift.code)) vault.unshift(gift);
+  set({ ready: true, recent, vault, gift, view: gift ? "vault" : state.view });
+  if (gift) saveVault(vault);
   void setPlace(recent[0] ?? HOME, true);
 }
 
@@ -290,7 +299,7 @@ async function resolve(cravings: Craving[]) {
 
 /* ---------- Cart ---------- */
 
-const foodLine = (m: Match, who?: string): CartLine => ({ key: `food:${m.item.id}`, kind: "food", name: m.item.name, price: m.item.price, qty: 1, veg: m.item.veg, prepMin: m.item.prepMin, temp: m.item.temp, itemId: m.item.id, dish: m.dish, shop: m.shop, who });
+const foodLine = (m: Match, who?: string): CartLine => ({ key: `food:${m.item.id}`, kind: "food", name: m.item.name, price: m.item.price, qty: 1, veg: m.item.veg, prepMin: m.item.prepMin, temp: m.item.temp, itemId: m.item.id, dish: m.dish, shop: m.shop, who, bogo: !who && hasOffer(m) ? true : undefined });
 const setCart = (cart: CartLine[], more: Partial<State> = {}) => { set({ cart, ...more }); save(); };
 export function addMatch(m: Match) {
   learn(m);
@@ -302,6 +311,38 @@ export function setQty(key: string, qty: number) {
   const cart = qty < 1 ? state.cart.filter((l) => l.key !== key) : state.cart.map((l) => (l.key === key ? { ...l, qty: Math.min(qty, 9) } : l));
   setCart(cart, { cartOpen: cart.length ? state.cartOpen : false });
 }
+export const setBank = (key: string, bank: boolean) => setCart(state.cart.map((l) => (l.key === key ? { ...l, bank } : l)));
+
+/* ---------- Vault ---------- */
+
+const setVault = (vault: Token[], more: Partial<State> = {}) => { set({ vault, ...more }); saveVault(vault); };
+/** Puts a banked item in the cart at no food cost, with an optional drink: the second visit the pitch is built on. */
+export function redeem(id: string, addon: boolean) {
+  const t = state.vault.find((x) => x.id === id);
+  if (!t) return;
+  const d = getDish(t.dish);
+  const base = { kind: "food" as const, qty: 1, veg: d.veg, prepMin: d.prep, temp: d.temp, shop: t.shop, dish: t.dish, token: t.id };
+  const lines: CartLine[] = [{ ...base, key: `vault:${t.id}`, name: t.name, detail: `from your Vault, ${t.code}`, price: 0, itemId: `vault_${t.code}` }];
+  if (addon) lines.push({ ...base, token: undefined, key: `addon:${t.id}`, name: "A cold drink", detail: "added to your Vault visit", price: ADDON_PRICE, temp: "cold", veg: true, prepMin: 2, itemId: `addon_${t.id}`, dish: "cold-drink" });
+  setCart([...state.cart.filter((l) => l.token !== t.id && l.key !== `addon:${t.id}`), ...lines], { cartOpen: true, orderError: null });
+}
+export function sendToken(id: string, from: string) {
+  const t = state.vault.find((x) => x.id === id);
+  if (!t) return "";
+  const link = giftLink(t, from.trim() || "A friend");
+  setVault(state.vault.map((x) => (x.id === id ? { ...x, state: "sent" } : x)), { cart: state.cart.filter((l) => l.token !== id && l.key !== `addon:${id}`) });
+  save();
+  return whatsapp(`${from.trim() || "Your friend"} sent you a ${t.name.toLowerCase()} from ${t.shop.name}, already paid for. Open it within ${Math.max(1, Math.ceil((t.expires - Date.now()) / 86_400_000))} days: ${link}`);
+}
+export const dropGift = () => set({ gift: null });
+/** Adds a buy-one-get-one deal with the Vault switch already on, and shows the cart so the choice is visible. */
+export function addDeal(m: Match) {
+  addMatch(m);
+  setCart(state.cart.map((l) => (l.key === `food:${m.item.id}` ? { ...l, bogo: true, bank: true } : l)), { cartOpen: true, orderError: null });
+}
+export const removeToken = (id: string) => setVault(state.vault.filter((t) => t.id !== id));
+export const vaultOptions = (place: Place, dishes: DishId[]) => dishes.flatMap((d) => matchesFor(place, d, 14).filter(hasOffer).slice(0, 1));
+
 export const ingredientsOf = (names: string[]): Ingredient[] => names.map((n) => INGREDIENTS.get(n)).filter((x) => !!x);
 export function toggleIngredient(dish: DishId, i: Ingredient) {
   const key = `im:${i.name}`;
@@ -349,7 +390,16 @@ export async function buildStreet() {
     const plan = planRoute(place, groupLines(picks.map((p) => foodLine(p.match))));
     if (plan) client.layer("prep_sync", "Order the stops so cold items wait least", { rule: "A minute in the bag counts 5x for cold items" }, { stops: plan.stops.map((s) => ({ shop: s.shop.name, startCookingMin: +s.startAt.toFixed(1), pickupMin: +s.pickupAt.toFixed(1) })), atDoorMin: +plan.dropAt.toFixed(1) });
   }
-  set({ streetBusy: false, lane: lane ? { picks, spanM: lane.spanM, fits: lane.fits } : null });
+  set({ streetBusy: false, lane: lane ? { picks, spanM: lane.spanM, fits: lane.fits, options: Object.fromEntries(dishes.map((d, i) => [d, options[i]])) } : null });
+}
+
+/** Swaps the shop for one dish. Everyone who wants that dish gets it from the new shop. */
+export function pickShop(dish: DishId, match: Match) {
+  const lane = state.lane, place = state.place;
+  if (!lane || !place) return;
+  const picks = lane.picks.map((p) => (p.wish.dish === dish ? { ...p, match } : p));
+  const { spanM, fits } = laneScore(place, picks.map((p) => p.match));
+  set({ lane: { ...lane, picks, spanM, fits } });
 }
 
 /** Lines for a group order. Two people wanting the same thing become one line of two. */
@@ -399,7 +449,11 @@ export async function placeOrder() {
     if (!placed.ok) return stop("Instamart");
     id ||= placed.data?.orderId ?? "";
   }
-  setCart([], { placing: false, cartOpen: false, view: "order", order: { id, place, lines, total: bill.total, stage: 0, stops: shops, groceries: im.length > 0, riders: (bill.isLane ? 1 : shops.length) + (im.length ? 1 : 0) } });
+  // Each banked deal becomes a token; each redeemed token is used up.
+  const minted = lines.filter((l) => l.bogo && l.bank && l.shop && l.dish).flatMap((l) => Array.from({ length: l.qty }, () => mint({ dish: l.dish!, name: l.name, shop: l.shop!, price: l.price })));
+  const used = new Map(lines.filter((l) => l.token).map((l) => [l.token!, lines.some((x) => x.key === `addon:${l.token}`)]));
+  if (minted.length || used.size) setVault([...minted, ...state.vault.map((t) => (used.has(t.id) ? { ...t, state: "redeemed" as const, addon: used.get(t.id) } : t))]);
+  setCart([], { placing: false, cartOpen: false, view: "order", order: { id, place, lines, total: bill.total, stage: 0, stops: shops, groceries: im.length > 0, riders: (bill.isLane ? 1 : shops.length) + (im.length ? 1 : 0), banked: minted.length } });
   toTop();
   const last = shops.length + (im.length ? 1 : 0) + 1;
   for (let stage = 1; stage <= last; stage++) {

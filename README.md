@@ -4,7 +4,11 @@ Student prototype for Swiggy's Food for Thought Challenge 2.0. It is not a Swigg
 
 **CraveLink** turns something you saw into something you can eat. Paste a link to a Reel, Short or food page, drop a photo or a saved video, type it with typos, or say it in English, Hindi or a mix. The app works out the dish and finds it near any pincode, town or college in India, or lists the ingredients if you'd rather cook.
 
-**StreetCart** takes up to five people's cravings and looks for shops within 400 m of each other, so one rider can collect everything. It plans the stops and tells each kitchen when to start.
+**StreetCart** takes up to five people's cravings and looks for shops within 400 m of each other, so one rider can collect everything. It picks the shop best known for each dish, plans the stops and tells each kitchen when to start. Any dish's shop can be swapped.
+
+**Swiggy Vault** is for students eating alone. On a buy-one-get-one deal, switch on “Bank the extra” in the cart: you eat one now and the second becomes a 14-day token with a QR code. Redeem it later (with an optional drink), or send it to a friend on WhatsApp; the gift travels inside the link. Offers are samples on real nearby shops.
+
+The look comes in light and dark, following the phone's setting, with a switch in the header.
 
 ## Run it
 

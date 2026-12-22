@@ -14,7 +14,8 @@ export interface Place { name: string; area: string; pin?: string; at: LatLng; s
 
 /** sure: the shop's own name mentions the dish. likely: this kind of shop usually has it. ask: nearest place, menu unknown. */
 export type Fit = "sure" | "likely" | "ask";
-export interface Match { dish: DishId; shop: Shop; item: MenuItem; source: Mode; fit: Fit }
+/** guess: "likely" only because of the kind of place, not its name. */
+export interface Match { dish: DishId; shop: Shop; item: MenuItem; source: Mode; fit: Fit; guess?: boolean }
 
 export interface CartLine {
   key: string;
@@ -30,6 +31,12 @@ export interface CartLine {
   dish?: DishId;
   shop?: Shop;
   who?: string;
+  /** Buy one get one: the price is for one, two come. */
+  bogo?: boolean;
+  /** Eat one now and keep the second in the Vault. */
+  bank?: boolean;
+  /** Paid for earlier: this line redeems a Vault token. */
+  token?: string;
 }
 
 export interface TraceEntry {

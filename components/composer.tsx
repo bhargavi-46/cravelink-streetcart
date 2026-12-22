@@ -1,5 +1,5 @@
 "use client";
-import { ArrowRight, Camera, Mic, Square } from "lucide-react";
+import { ArrowRight, Camera, Mic, Search, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { readTransfer } from "@/lib/intake";
 import { clearError, submitDrop, submitText, useApp } from "@/lib/store";
@@ -47,7 +47,7 @@ export function DropAnywhere() {
     };
   }, []);
   if (!over) return null;
-  return <div className="pointer-events-none fixed inset-3 z-50 grid place-items-center rounded-3xl border-4 border-dashed border-ink bg-flame/95 text-center"><p className="text-[clamp(32px,6vw,64px)] leading-none font-bold">Drop it here</p></div>;
+  return <div className="pointer-events-none fixed inset-3 z-50 grid place-items-center rounded-[36px] border-4 border-dashed border-white/80 bg-flame/90 text-center text-white backdrop-blur-sm"><p className="text-[clamp(32px,6vw,64px)] leading-none font-extrabold">Drop it here</p></div>;
 }
 
 export function Composer({ compact }: { compact?: boolean }) {
@@ -75,21 +75,20 @@ export function Composer({ compact }: { compact?: boolean }) {
     rec.current = r;
     try { r.start(); setLive(true); } catch { setVoiceNote("Voice didn’t start. Type it instead"); }
   };
-  const tool = "press inline-flex min-h-11 items-center gap-2 rounded-full px-3 sm:px-4 leading-none font-semibold hover:bg-tray";
+  const tool = "press inline-flex size-11 flex-none items-center justify-center gap-2 rounded-full leading-none font-bold text-soot hover:bg-tray hover:text-ink xl:w-auto xl:px-3.5";
   const message = error ?? voiceNote;
   return (
     <div>
-      <form onSubmit={(e) => { e.preventDefault(); void submitText(text); }} className={`rounded-[26px] bg-paper p-2 focus-within:ring-3 focus-within:ring-ink ${compact ? "border border-line" : "shadow-[0_18px_50px_rgb(120_35_0/0.28)]"}`}>
+      <form onSubmit={(e) => { e.preventDefault(); void submitText(text); }} className={`flex items-center gap-1 rounded-full bg-paper p-1.5 pl-5 focus-within:ring-2 focus-within:ring-flame ${compact ? "shadow-[inset_0_0_0_1.5px_var(--line)]" : "shadow-card"}`}>
+        <Search size={20} className="flex-none text-soot" aria-hidden />
         <label htmlFor="crave" className="sr-only">Link, dish or craving</label>
-        <input id="crave" value={text} onChange={(e) => { setText(e.target.value); clearError(); setVoiceNote(""); }} autoComplete="off" enterKeyHint="search" aria-invalid={!!error} aria-describedby="crave-note" placeholder={live ? "Listening…" : "Paste a link or type a craving"} className="h-14 w-full rounded-2xl px-4 text-[19px] placeholder:text-soot focus:outline-none sm:h-16 sm:text-[22px]" />
-        <div className="flex items-center gap-1">
-          <input ref={file} type="file" accept="image/*,video/*,.heic,.heif,.avif" className="sr-only" tabIndex={-1} aria-label="Choose a food photo or video" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void submitDrop({ file: f, hint: f.name.replace(/\.\w+$/, "").replace(/[-_.]+/g, " ") }); }} />
-          <button type="button" className={tool} onClick={() => file.current?.click()}><Camera size={20} aria-hidden /> Photo</button>
-          <button type="button" className={`${tool} ${live ? "bg-chilli-wash text-chilli" : ""}`} aria-pressed={live} onClick={speak}>{live ? <Square size={17} fill="currentColor" aria-hidden /> : <Mic size={20} aria-hidden />} {live ? "Stop" : "Speak"}</button>
-          <button type="submit" className="press ml-auto inline-flex min-h-12 items-center gap-2 rounded-full bg-ink px-5 leading-none font-semibold whitespace-nowrap text-white hover:bg-[#3a2f2a]">Find it <ArrowRight size={18} className="max-[360px]:hidden" aria-hidden /></button>
-        </div>
+        <input id="crave" value={text} onChange={(e) => { setText(e.target.value); clearError(); setVoiceNote(""); }} autoComplete="off" enterKeyHint="search" aria-invalid={!!error} aria-describedby="crave-note" placeholder={live ? "Listening…" : "Paste a Reel link or type a craving"} className="h-12 w-full min-w-0 bg-transparent px-2 text-[17px] font-semibold placeholder:font-medium placeholder:text-soot focus:outline-none sm:text-[18px]" />
+        <input ref={file} type="file" accept="image/*,video/*,.heic,.heif,.avif" className="sr-only" tabIndex={-1} aria-label="Choose a food photo or video" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void submitDrop({ file: f, hint: f.name.replace(/\.\w+$/, "").replace(/[-_.]+/g, " ") }); }} />
+        <button type="button" className={tool} onClick={() => file.current?.click()} aria-label="Photo"><Camera size={20} aria-hidden /><span className="max-xl:hidden">Photo</span></button>
+        <button type="button" className={`${tool} ${live ? "bg-chilli-wash text-chilli" : ""}`} aria-pressed={live} onClick={speak} aria-label={live ? "Stop" : "Speak"}>{live ? <Square size={17} fill="currentColor" aria-hidden /> : <Mic size={20} aria-hidden />}<span className="max-xl:hidden">{live ? "Stop" : "Speak"}</span></button>
+        <button type="submit" className="fire press inline-flex size-12 flex-none items-center justify-center gap-2 rounded-full leading-none font-extrabold whitespace-nowrap sm:w-auto sm:px-5" aria-label="Find it"><span className="max-sm:hidden">Find it</span><ArrowRight size={19} aria-hidden /></button>
       </form>
-      <p id="crave-note" role="status" className={message ? `mt-3 rounded-xl px-4 py-2.5 font-medium ${compact ? "bg-chilli-wash text-chilli" : "bg-ink text-white"}` : "sr-only"}>{message}</p>
+      <p id="crave-note" role="status" className={message ? "mt-3 rounded-2xl bg-chilli-wash px-4 py-2.5 font-semibold text-chilli" : "sr-only"}>{message}</p>
     </div>
   );
 }

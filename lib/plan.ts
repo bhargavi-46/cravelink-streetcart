@@ -57,17 +57,24 @@ export function groupLines(lines: Pick<CartLine, "shop" | "name" | "prepMin" | "
   return [...map.values()];
 }
 
-/** One shop per dish. Prefers a set within 400 m, then the closest set there is. */
+/** How sure we are of each shop, and how much a generic kitchen claiming many unlike dishes is doubted. */
+const DOUBT = { sure: 0, likely: 1, ask: 3 };
+export const laneScore = (place: Place, picks: Match[]) => {
+  const shops = [...new Map(picks.map((m) => [m.shop.id, m.shop])).values()];
+  const spanM = span(shops), door = Math.max(...shops.map((s) => toDoor(place, s)));
+  const fits = spanM <= LANE_LIMIT_M;
+  // One "likely" kitchen for momos, dosa and cold coffee is a guess, not a plan, so each extra kind of dish there costs more.
+  const stretch = shops.reduce((n, s) => { const mine = picks.filter((m) => m.shop.id === s.id); return mine.every((m) => m.fit === "sure") ? n : n + Math.max(0, new Set(mine.map((m) => m.dish)).size - 1) * 1.2; }, 0);
+  return { spanM, fits, s: (fits ? 0 : 50 + spanM / 60) + spanM / 250 + door / 700 + stretch + picks.reduce((n, m) => n + DOUBT[m.fit] + (m.guess ? 0.8 : 0), 0) };
+};
+
+/** One shop per dish. Prefers shops known for each dish, a set within 400 m, then the closest set there is. */
 export function pickLane(place: Place, options: Match[][]): { picks: Match[]; spanM: number; fits: boolean } | null {
   if (!options.length || options.some((o) => !o.length)) return null;
-  const doubt = { sure: 0, likely: 0.4, ask: 3 };
   let best: { picks: Match[]; spanM: number; fits: boolean; s: number } | null = null;
   const walk = (i: number, picks: Match[]) => {
     if (i === options.length) {
-      const shops = [...new Map(picks.map((m) => [m.shop.id, m.shop])).values()];
-      const spanM = span(shops), door = Math.max(...shops.map((s) => toDoor(place, s)));
-      const fits = spanM <= LANE_LIMIT_M;
-      const s = (fits ? 0 : 50 + spanM / 60) + spanM / 250 + door / 700 + picks.reduce((n, m) => n + doubt[m.fit], 0);
+      const { spanM, fits, s } = laneScore(place, picks);
       if (!best || s < best.s) best = { picks, spanM, fits, s };
       return;
     }

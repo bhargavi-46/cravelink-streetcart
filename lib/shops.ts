@@ -44,7 +44,7 @@ const KINDS: Record<string, string[]> = {
 const BROAD = new Set(["north", "thali", "kebab", "biryani"]);
 const VEG_ONLY = /\bveg\b|vegetarian|jain|sweet|mith?ai|bhoj|annapurna|iyengar|udupi/i;
 
-function fitOf(shop: Shop, dish: Dish): Fit | null {
+function fitOf(shop: Shop, dish: Dish): Fit | "guess" | null {
   if (!dish.veg && VEG_ONLY.test(shop.name) && !/non.?veg/i.test(shop.name)) return null;
   const name = shop.name.toLowerCase();
   if ([...dish.words, ...(dish.plain ?? [])].some((w) => w.length > 3 && name.includes(w))) return "sure";
@@ -54,7 +54,7 @@ function fitOf(shop: Shop, dish: Dish): Fit | null {
   const said = NAMES.flatMap(([re, g]) => (re.test(shop.name) ? g : []));
   if (said.includes(dish.group)) return "likely";
   if (said.length && !(shop.kind === "restaurant" && said.some((g) => BROAD.has(g))) && shop.kind !== "cafe") return null;
-  return (KINDS[shop.kind] ?? []).includes(dish.group) ? "likely" : null;
+  return (KINDS[shop.kind] ?? []).includes(dish.group) ? "guess" : null;
 }
 
 const hash = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
@@ -62,14 +62,14 @@ const hash = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >
 const estimate = (shop: Shop, dish: Dish) => Math.max(10, Math.round((dish.price * (0.9 + (hash(shop.id + dish.id) % 21) / 100)) / 10) * 10);
 
 const WEIGHT: Record<Fit, number> = { sure: 0, likely: 2000, ask: 6000 };
-const matchOf = (shop: Shop, d: Dish, fit: Fit): Match => ({ dish: d.id, shop, fit, source: "sandbox", item: { id: `${shop.id}:${d.id}`, dish: d.id, name: d.name, price: estimate(shop, d), veg: d.veg, prepMin: d.prep, temp: d.temp } });
+const matchOf = (shop: Shop, d: Dish, f: Fit | "guess"): Match => ({ dish: d.id, shop, fit: f === "guess" ? "likely" : f, guess: f === "guess" || undefined, source: "sandbox", item: { id: `${shop.id}:${d.id}`, dish: d.id, name: d.name, price: estimate(shop, d), veg: d.veg, prepMin: d.prep, temp: d.temp } });
 
 /** Shops worth trying for a dish, best first. Falls back to the nearest places, so the list is only empty when the map is. */
 export function matchesFor(place: Place, id: DishId, limit = 14): Match[] {
   const d = getDish(id);
   const list = place.shops.flatMap((s) => { const f = fitOf(s, d); return f ? [matchOf(s, d, f)] : []; });
   const pool = list.length ? list : place.shops.filter((s) => ["restaurant", "fast_food", "cafe", "food_court"].includes(s.kind) && !(VEG_ONLY.test(s.name) && !d.veg)).map((s) => matchOf(s, d, "ask"));
-  return pool.sort((a, b) => toDoor(place, a.shop) + WEIGHT[a.fit] - toDoor(place, b.shop) - WEIGHT[b.fit]).slice(0, limit);
+  return pool.sort((a, b) => toDoor(place, a.shop) + WEIGHT[a.fit] + (a.guess ? 600 : 0) - toDoor(place, b.shop) - WEIGHT[b.fit] - (b.guess ? 600 : 0)).slice(0, limit);
 }
 
 export const swiggySearch = (q: string) => `https://www.swiggy.com/search?query=${encodeURIComponent(q)}`;
