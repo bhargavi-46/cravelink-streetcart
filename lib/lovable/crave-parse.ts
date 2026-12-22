@@ -17,7 +17,7 @@ export type CraveSignal = {
   words: string;
 };
 
-const DISH_WORDS: [DishKey, RegExp][] = [
+export const DISH_WORDS: [DishKey, RegExp][] = [
   ["buffet", /\b(buffet|unlimited|all you can eat|ayce)\b|बुफे/],
   ["haleem", /\bhaleem\b|हलीम/],
   ["momos", /\b(momos?|dumplings?|dim ?sum)\b|मोमो/],

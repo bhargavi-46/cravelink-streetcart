@@ -8,7 +8,7 @@ Student prototype for Swiggy's Food for Thought Challenge 2.0. It is not a Swigg
 
 **Swiggy Vault** is for students eating alone. On a buy-one-get-one deal, switch on “Bank the extra” in the cart: you eat one now and the second becomes a 14-day token with a QR code. Redeem it later (with an optional drink), or send it to a friend on WhatsApp; the gift travels inside the link. Offers are samples on real nearby shops.
 
-The look comes in light and dark, following the phone's setting, with a switch in the header.
+The look is white, ink and orange, in light and dark (following the phone's setting, with a switch in the header). On a laptop, the phone icon in the header shows the app inside a phone frame next to the How it works log, for demo videos.
 
 ## Run it
 
@@ -68,5 +68,7 @@ When locked, both hosts need `SITE_PASSWORD`. Until it is set, the hosted site a
 - `lib/mcp/`: Swiggy tool names, arguments and response shapes
 - `lib/store.ts`: app state
 - `data/catalogue.ts` and `data/cousins.ts`: about 300 dishes. Anything else still works as its own dish
-- `components/`: the screens
+- `components/lovable/crave-app.tsx` and `app/crave.css`: the main page and its look
+- `lib/lovable/match.ts`: finds a dish for each thing asked for, forgiving typos
+- `components/`: the screens of the first design, at `/classic`
 - `scripts/photos.mjs`: downloads the dish photos and their credits

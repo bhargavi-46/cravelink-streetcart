@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { CraveApp } from "@/components/lovable/crave-app";
-import "./lovable.css";
-import "./lovable-extra.css";
+import "./crave.css";
 
 export const metadata: Metadata = {
   title: "CraveLink × StreetCart | Swiggy Food for Thought 2.0",

@@ -1,18 +1,16 @@
 "use client";
 
-/* The Lovable design. Date.now() runs only inside event handlers and effects, never while rendering,
-   and the copy uses plain apostrophes, so these two rules are off for this file only. */
-/* eslint-disable react-hooks/purity, react/no-unescaped-entities */
+/* Date.now() runs only inside event handlers and effects, never while rendering, so this rule is off for this file. */
+/* eslint-disable react-hooks/purity */
 import {
   Activity,
   ArrowLeft,
   ArrowRight,
-  Bell,
   Camera,
   Check,
   CheckCircle2,
   ChevronDown,
-  CirclePlay,
+  ChevronRight,
   Clock3,
   CookingPot,
   Copy,
@@ -24,25 +22,25 @@ import {
   Minus,
   Monitor,
   Moon,
+  MoreHorizontal,
   Navigation,
   Plus,
   Receipt,
+  Route,
   Search,
   ShoppingBag,
   Smartphone,
-  Sparkles,
+  Square,
   Star,
-  Store,
   Sun,
   Trash2,
   UtensilsCrossed,
-  Wallet,
   X,
   Zap,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type ClipboardEvent, type ReactNode } from "react";
 import { isDineoutLive, isInstamartLive, type HostelSetup, type LocationPin } from "@/lib/lovable/cravelink-rules";
-import { readCraving, type CraveSignal, type DishKey } from "@/lib/lovable/crave-parse";
+import { readCraving, type CraveSignal } from "@/lib/lovable/crave-parse";
 import {
   SAMPLE_MENU_TEXT,
   computeRebate,
@@ -68,8 +66,9 @@ import {
   type Dish,
   type Temp,
 } from "@/lib/lovable/catalog";
+import { bestDish, bookable, findDishes } from "@/lib/lovable/match";
 import { LANE_FEE, LANE_SPAN, SHOP_FEE, planCart, type PlanLine } from "@/lib/lovable/streetcart";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "./sheet";
+import { Drawer } from "./drawer";
 
 type Screen = "home" | "crave" | "browse" | "detail" | "streetcart" | "dine";
 type CravePath = "order" | "make" | "dineout";
@@ -78,8 +77,7 @@ type BrowseMode = "dish" | "restaurant";
 type DineTab = "dineout" | "mess";
 
 /** One thing in the bag: a dish from a shop, or an Instamart kit. */
-type CartItem = PlanLine & { image: string; emoji: string; kind: "food" | "kit" };
-type CartLine = CartItem;
+type CartLine = PlanLine & { image: string; emoji: string; kind: "food" | "kit" };
 
 type TraceLine = {
   id: string;
@@ -104,7 +102,13 @@ type TraceCall = {
 type CraveResult = {
   signal: CraveSignal;
   how: string;
+  /** What the student typed or pasted, or the photo's name. */
+  input: string;
+  /** The phrases a dish was found for. */
+  asked: string[];
   picks: Dish[];
+  /** True when nothing matched and the picks are simply what is close by. */
+  guessed: boolean;
   exact: boolean;
   elsewhere: { area: string; city: CityId } | null;
 };
@@ -157,9 +161,9 @@ const rebatePolicies: { id: Policy; label: string }[] = [
 ];
 
 const hostelSetups: { id: HostelSetup; label: string }[] = [
-  { id: "no-stove", label: "No Stove" },
-  { id: "kettle", label: "Kettle Only" },
-  { id: "full-kitchen", label: "Full Kitchen" },
+  { id: "no-stove", label: "No stove" },
+  { id: "kettle", label: "Kettle only" },
+  { id: "full-kitchen", label: "Full kitchen" },
 ];
 
 const endpointUrl: Record<Endpoint, string> = {
@@ -168,14 +172,23 @@ const endpointUrl: Record<Endpoint, string> = {
   dineout: "mcp.swiggy.com/dineout",
 };
 
-const TEMP_LABEL: Record<Temp, string> = { hot: "Hot main", snack: "Snack", cold: "Cold · picked up last" };
+const TEMP_LABEL: Record<Temp, string> = { hot: "Hot main, picked up first", snack: "Snack", cold: "Cold, picked up last" };
+const CATEGORY_LABEL: Record<Category | "All", string> = { All: "All", Biryani: "Biryani", Momos: "Momos", Pizza: "Pizza", "Rolls & Bowls": "Rolls & bowls", "Shakes & Desserts": "Shakes & desserts", "Buffet/Dineout": "Buffets" };
 
-type Place = { id: CityId; label: string; pin: LocationPin; detail: string; city: string; landmark: string; lat: number; lng: number };
+const SCENARIOS = [
+  { n: 1, title: "Reel → Diu 362520", desc: "Hyderabad buffet Reel, closest local match" },
+  { n: 2, title: "Photo → kettle kit in Bengaluru", desc: "Hakka noodles, kettle-only kit on Instamart" },
+  { n: 3, title: "Fill a 3-shop bag", desc: "Three Diu shops, one StreetCart rider" },
+  { n: 4, title: "Hyderabad Dineout buffet", desc: "500007, exact spot, ₹299 table in one tap" },
+  { n: 5, title: "MessSkip → wallet → buffet", desc: "Skip 4 meals, the credit pays for the table" },
+] as const;
+
+type Place = { id: CityId; label: string; short: string; pin: LocationPin; detail: string; city: string; landmark: string; lat: number; lng: number };
 
 const locations: Place[] = [
-  { id: "diu", label: "Diu Campus", pin: "362520", detail: "Diu · Campus Gate", city: "Diu", landmark: "Campus Gate", lat: 20.7144, lng: 70.9874 },
-  { id: "bengaluru", label: "Koramangala Blr", pin: "560034", detail: "Bengaluru · 5th Block", city: "Bengaluru", landmark: "5th Block", lat: 12.9352, lng: 77.6245 },
-  { id: "hyderabad", label: "Hyderabad", pin: "500007", detail: "Habsiguda X Roads", city: "Hyderabad", landmark: "Habsiguda X Roads", lat: 17.4062, lng: 78.5434 },
+  { id: "diu", label: "Diu Campus", short: "Diu", pin: "362520", detail: "Campus Gate, Diu", city: "Diu", landmark: "Campus Gate", lat: 20.7144, lng: 70.9874 },
+  { id: "bengaluru", label: "Koramangala", short: "Koramangala", pin: "560034", detail: "5th Block, Bengaluru", city: "Bengaluru", landmark: "5th Block", lat: 12.9352, lng: 77.6245 },
+  { id: "hyderabad", label: "Habsiguda", short: "Habsiguda", pin: "500007", detail: "Habsiguda X Roads, Hyderabad", city: "Hyderabad", landmark: "Habsiguda X Roads", lat: 17.4062, lng: 78.5434 },
 ];
 
 const placeOf = (id: CityId): Place => locations.find((place) => place.id === id) ?? locations[0]!;
@@ -208,45 +221,65 @@ function rpcText(trace: TraceLine): string {
   return `→ POST ${trace.endpoint}\n${JSON.stringify(request, null, 2)}\n\n← ${trace.latency} ms\n${JSON.stringify(response, null, 2)}`;
 }
 
-/** When the exact dish isn't on this lane, the closest thing that is. */
-const NEAREST: Partial<Record<DishKey, DishKey>> = { buffet: "biryani", haleem: "biryani", lassi: "shake", burger: "paneer" };
-
-/** Buffets only count where Dineout can actually book them. */
-const bookable = (dish: Dish, place: Place) => dish.category !== "Buffet/Dineout" || isDineoutLive(place.pin);
-
-function bestDish(key: DishKey, place: Place): Dish | null {
-  const pool = dishesIn(place.id).filter((dish) => bookable(dish, place));
-  const near = NEAREST[key];
-  return pool.find((dish) => dish.keys.includes(key)) ?? (near ? pool.find((dish) => dish.keys.includes(near)) : undefined) ?? null;
-}
-
 function money(amount: number): string {
   return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(amount);
 }
 
-function toItem(dish: Dish): CartItem {
+/** "A", "A and B", "A, B and C". */
+function listNames(names: string[]): string {
+  return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
+const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+
+function toItem(dish: Dish): CartLine {
   const shop = restaurantOf(dish);
   return { id: dish.id, name: dish.name, restaurantId: shop.id, restaurant: shop.name, laneX: shop.laneX, price: dish.price, quantity: 1, temp: dish.temp, prep: dish.prep, image: dish.image, emoji: dish.emoji, kind: "food" };
 }
 
+/** The look is kept on <html data-theme>, set before the first paint, so this reads it from there. */
+const watchTheme = (callback: () => void) => {
+  const observer = new MutationObserver(callback);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  return () => observer.disconnect();
+};
+function useTheme() {
+  const dark = useSyncExternalStore(watchTheme, () => document.documentElement.dataset.theme === "dark", () => false);
+  const flip = () => {
+    const next = dark ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    try {
+      window.localStorage.setItem("cravelink.theme", next);
+    } catch {
+      /* storage off */
+    }
+  };
+  return [dark, flip] as const;
+}
+
 function FoodImage({ dish, className = "", eager = false }: { dish: { image: string; emoji: string; name: string }; className?: string; eager?: boolean }) {
   return (
-    <div className={`food-image ${className}`}>
-      <span className="food-fallback" aria-hidden="true">{dish.emoji}</span>
-      <img
-        src={dish.image}
-        alt={dish.name}
-        loading={eager ? "eager" : "lazy"}
-        onError={(event) => {
-          event.currentTarget.style.display = "none";
-        }}
-      />
+    <div className={`ck-img ${className}`}>
+      <span className="ck-img-fallback" aria-hidden="true">{dish.emoji}</span>
+      {/* eslint-disable-next-line @next/next/no-img-element -- local photos, some uploaded as data URLs */}
+      <img src={dish.image} alt="" loading={eager ? "eager" : "lazy"} onError={(event) => { event.currentTarget.style.display = "none"; }} />
     </div>
   );
 }
 
 function VegMark({ veg }: { veg: boolean }) {
-  return <span className={`veg-mark ${veg ? "veg" : "nonveg"}`} role="img" aria-label={veg ? "Veg" : "Non-veg"}><i /></span>;
+  return <span className={`ck-veg ${veg ? "is-veg" : "is-nonveg"}`} role="img" aria-label={veg ? "Veg" : "Non-veg"}><i /></span>;
+}
+
+/** Two to four choices in a pill; the chosen one turns solid. */
+function Segmented<T extends string | number>({ value, options, onChange, label, fill = false }: { value: T; options: { id: T; label: ReactNode }[]; onChange: (value: T) => void; label: string; fill?: boolean }) {
+  return (
+    <div className={`ck-seg ${fill ? "is-fill" : ""}`} role="group" aria-label={label}>
+      {options.map((option) => (
+        <button key={String(option.id)} type="button" aria-pressed={value === option.id} onClick={() => onChange(option.id)}>{option.label}</button>
+      ))}
+    </div>
+  );
 }
 
 export function CraveApp() {
@@ -254,7 +287,9 @@ export function CraveApp() {
   const [backTo, setBackTo] = useState<Screen>("home");
   const [locationId, setLocationId] = useState<CityId>("diu");
   const location = placeOf(locationId);
-  const [locationMenuOpen, setLocationMenuOpen] = useState(false);
+  const [locationOpen, setLocationOpen] = useState(false);
+  const [locationQuery, setLocationQuery] = useState("");
+  const [menuOpen, setMenuOpen] = useState(false);
   const [selectedId, setSelectedId] = useState("royal-chicken-biryani");
   const [cravePath, setCravePath] = useState<CravePath>("order");
   const [hostelSetup, setHostelSetup] = useState<HostelSetup>("kettle");
@@ -292,16 +327,18 @@ export function CraveApp() {
   const [policy, setPolicy] = useState<Policy>("per-meal");
   const [readingMenu, setReadingMenu] = useState(false);
   const [now, setNow] = useState(0);
-  const [theme, setTheme] = useState<"light" | "dark">("light");
-  const [view, setView] = useState<"mobile" | "web">("mobile");
+  const [phoneView, setPhoneView] = useState(false);
   const [mcpLive, setMcpLive] = useState(false);
+  const [frameEl, setFrameEl] = useState<HTMLDivElement | null>(null);
+  const [dark, flipTheme] = useTheme();
   const menuInputRef = useRef<HTMLInputElement | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const moreRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
-  const phoneRef = useRef<HTMLElement | null>(null);
   const rpcCounter = useRef(0);
-  const lastSignalRef = useRef<CraveSignal | null>(null);
+  const lastSignalRef = useRef<{ signal: CraveSignal; input: string } | null>(null);
   const traceClock = useRef(0);
   const toastTimer = useRef(0);
   const liveRef = useRef(false);
@@ -330,6 +367,18 @@ export function CraveApp() {
   const rebate = messMenu ? computeRebate(messMenu, skippedMeals, policy, new Date(now)) : null;
   const pendingCredit = rebate ? Math.max(0, rebate.amount - creditedAmount) : 0;
   const walletPicks = cityDishes.filter((dish) => dish.category !== "Buffet/Dineout" && dish.price <= wallet).sort((a, b) => b.price - a.price).slice(0, 4);
+  const messSlots = messMenu ? mealSlots(messMenu) : [];
+
+  /** One dish from each shop in turn, so the home page isn't three biryanis in a row. */
+  const popular = useMemo(() => {
+    const byShop = new Map<string, Dish[]>();
+    for (const dish of cityDishes) if (dish.category !== "Buffet/Dineout") byShop.set(dish.restaurantId, [...(byShop.get(dish.restaurantId) ?? []), dish]);
+    const lists = [...byShop.values()];
+    const out: Dish[] = [];
+    for (let i = 0; out.length < 8 && lists.some((list) => list[i]); i++) for (const list of lists) if (list[i] && out.length < 8) out.push(list[i]!);
+    return out;
+  }, [cityDishes]);
+  const heroDishes = useMemo(() => CATEGORIES.map((item) => cityDishes.find((dish) => dish.category === item)).filter((dish): dish is Dish => Boolean(dish)), [cityDishes]);
 
   /** Shops that can join the bag's lane: all within 500m of every shop already in it. */
   const laneFits = (laneX: number) => {
@@ -349,9 +398,16 @@ export function CraveApp() {
         (!words || `${dish.name} ${dish.restaurant} ${dish.category}`.toLowerCase().includes(words)),
     );
   }, [cityDishes, category, vegFilter, priceCap, quickOnly, browseQuery]);
+  const filtersOn = category !== "All" || vegFilter !== "all" || priceCap > 0 || quickOnly || browseQuery.length > 0;
+
+  const placeMatches = useMemo(() => {
+    const words = locationQuery.trim().toLowerCase();
+    return locations.filter((place) => !words || `${place.label} ${place.detail} ${place.city} ${place.pin}`.toLowerCase().includes(words));
+  }, [locationQuery]);
 
   useEffect(() => {
-    if (phoneRef.current) phoneRef.current.querySelectorAll(".phone-scroll").forEach((node) => (node.scrollTop = 0));
+    window.scrollTo({ top: 0 });
+    scrollRef.current?.scrollTo({ top: 0 });
   }, [screen]);
 
   useEffect(() => {
@@ -362,12 +418,10 @@ export function CraveApp() {
         setMcpLive(Boolean(status.live));
       })
       .catch(() => undefined);
-    // Saved look and layout are read after the first paint, so the server and browser render the same page.
+    // The saved layout is read after the first paint, so the server and browser render the same page.
     void Promise.resolve().then(() => {
       try {
-        const prefs = JSON.parse(window.localStorage.getItem("cravelink.lovable") ?? "{}") as { theme?: "light" | "dark"; view?: "mobile" | "web" };
-        if (prefs.theme === "dark") setTheme("dark");
-        if (prefs.view === "web") setView("web");
+        if (window.localStorage.getItem("cravelink.view") === "phone") setPhoneView(true);
       } catch {
         /* first visit */
       }
@@ -376,16 +430,35 @@ export function CraveApp() {
   }, []);
 
   useEffect(() => {
-    document.documentElement.classList.toggle("lovable-dark", theme === "dark");
-    window.localStorage.setItem("cravelink.lovable", JSON.stringify({ theme, view }));
-    return () => document.documentElement.classList.remove("lovable-dark");
-  }, [theme, view]);
-
-  useEffect(() => {
     if (screen !== "dine" || dineTab !== "mess") return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [screen, dineTab]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const away = (event: PointerEvent) => {
+      if (!moreRef.current?.contains(event.target as Node)) setMenuOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", away);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [menuOpen]);
+
+  useEffect(() => {
+    if (!inspectorOpen) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !document.querySelector(".ck-drawer")) setInspectorOpen(false);
+    };
+    document.addEventListener("keydown", escape);
+    return () => document.removeEventListener("keydown", escape);
+  }, [inspectorOpen]);
 
   const showToast = (message: string) => {
     setToastMessage(message);
@@ -396,9 +469,23 @@ export function CraveApp() {
   const go = (next: Screen) => {
     setBackTo(screen === "detail" ? backTo : screen);
     setScreen(next);
-    setLocationMenuOpen(false);
+    setMenuOpen(false);
     setOpenShop(null);
   };
+
+  const togglePhoneView = () => {
+    const next = !phoneView;
+    setPhoneView(next);
+    setMenuOpen(false);
+    try {
+      window.localStorage.setItem("cravelink.view", next ? "phone" : "web");
+    } catch {
+      /* storage off */
+    }
+  };
+
+  /** Beside the app on wide screens; over it, and closed after a scenario, on narrow ones. */
+  const panelDocked = () => window.matchMedia("(min-width: 1100px)").matches;
 
   /** Streams calls into the log one by one, the way a live MCP session would answer them. */
   const appendTraceBatch = (calls: TraceCall[]) => {
@@ -449,27 +536,28 @@ export function CraveApp() {
   const setPlace = (next: CityId, quiet = false) => {
     if (next !== locationId && cart.some((line) => line.kind === "food")) {
       setCart((current) => current.filter((line) => line.kind === "kit"));
-      if (!quiet) showToast(`Bag cleared · shops in ${placeOf(next).city} deliver from a different lane`);
+      if (!quiet) showToast(`Bag cleared: shops in ${placeOf(next).city} deliver from a different lane`);
     }
     setLocationId(next);
-    setLocationMenuOpen(false);
+    setLocationOpen(false);
     setOpenShop(null);
     setLaneOnly(false);
     setBooking(null);
     setPlaced(null);
     if (quiet) return;
     appendTraceBatch(serviceCalls(placeOf(next)));
-    showToast(`${placeOf(next).label} · ${placeOf(next).pin} selected`);
+    showToast(`Delivering to ${placeOf(next).label}, ${placeOf(next).pin}`);
   };
 
   /** Moves to another city and keeps the same kind of dish on screen. */
   const switchKeepingDish = (next: CityId) => {
-    const twin = dishesIn(next).find((dish) => dish.kit === selectedDish.kit) ?? (selectedDish.keys[0] ? bestDish(selectedDish.keys[0], placeOf(next)) : null);
+    const nextPlace = placeOf(next);
+    const twin = dishesIn(next).find((dish) => dish.kit === selectedDish.kit) ?? (selectedDish.keys[0] ? bestDish(selectedDish.keys[0], next, nextPlace.pin) : null);
     setPlace(next);
     if (twin) setSelectedId(twin.id);
   };
 
-  const addItem = (item: CartItem, quiet = false) => {
+  const addItem = (item: CartLine, quiet = false) => {
     setCart((current) =>
       current.some((line) => line.id === item.id) ? current.map((line) => (line.id === item.id ? { ...line, quantity: line.quantity + 1 } : line)) : [...current, item],
     );
@@ -496,16 +584,6 @@ export function CraveApp() {
 
   const quantityOf = (id: string) => cart.find((line) => line.id === id)?.quantity ?? 0;
 
-  const openDish = (dish: Dish, path: CravePath = dish.category === "Buffet/Dineout" ? "dineout" : "order") => {
-    setSelectedId(dish.id);
-    setCravePath(path);
-    go("detail");
-    appendTraceBatch([
-      { endpoint: "food", tool: "search_menu", input: { query: dish.name, restaurantIdOfAddedItem: dish.restaurantId, ...geo(location) }, output: { items: [{ menu_item_id: dish.id, name: dish.name, price: dish.price, isVeg: dish.veg }] } },
-      ...(path === "dineout" && isDineoutLive(location.pin) ? dineoutCalls(location) : []),
-    ]);
-  };
-
   const dineoutCalls = (place: Place): TraceCall[] => [
     { endpoint: "dineout", tool: "get_restaurant_details", input: { restaurantId: dineoutDeal.restaurantId, ...geo(place) }, output: { name: dineoutDeal.restaurant, locality: dineoutDeal.area, distance_m: dineoutDeal.distance, offer: dineoutDeal.title } },
     {
@@ -515,6 +593,16 @@ export function CraveApp() {
       output: { slots: dineoutDeal.slots.map((item) => ({ slotId: item.id, displayTime: item.time, slotGroupName: "Dinner", deals: [{ itemId: dineoutDeal.itemId, title: dineoutDeal.title, isFree: true, displayFee: "Pay ₹299 a guest at the venue" }] })) },
     },
   ];
+
+  const openDish = (dish: Dish, path: CravePath = dish.category === "Buffet/Dineout" ? "dineout" : "order") => {
+    setSelectedId(dish.id);
+    setCravePath(path);
+    go("detail");
+    appendTraceBatch([
+      { endpoint: "food", tool: "search_menu", input: { query: dish.name, restaurantIdOfAddedItem: dish.restaurantId, ...geo(location) }, output: { items: [{ menu_item_id: dish.id, name: dish.name, price: dish.price, isVeg: dish.veg }] } },
+      ...(path === "dineout" && isDineoutLive(location.pin) ? dineoutCalls(location) : []),
+    ]);
+  };
 
   const reserveTable = (fromWallet = walletForBooking) => {
     const id = `DO-${location.pin}-${slot.id}`;
@@ -528,29 +616,28 @@ export function CraveApp() {
     ]);
     setWallet((balance) => balance - fromWallet);
     setBooking({ id, time: slot.time, guests, fromWallet });
-    showToast(fromWallet > 0 ? `Table booked at ${slot.time} · ${money(fromWallet)} paid from Mess Wallet` : `Table for ${guests} booked at ${slot.time} · ${dineoutDeal.restaurant}`);
+    showToast(fromWallet > 0 ? `Table booked for ${slot.time}, ${money(fromWallet)} paid from your Mess Wallet` : `Table for ${guests} booked at ${slot.time}, ${dineoutDeal.restaurant}`);
   };
 
+  /** True when a craving names a dish we can find on this lane, or a city. */
+  const canMatch = (signal: CraveSignal) => signal.city !== null || findDishes(signal.words, locationId, location.pin).picks.length > 0;
+
   /** Reads a craving and lays out what it found: the dish words, the city check, and the dishes that match. */
-  const matchCraving = (signal: CraveSignal, placeId: CityId, how: string) => {
+  const matchCraving = (signal: CraveSignal, placeId: CityId, how: string, input: string) => {
     const here = placeOf(placeId);
     const spotted = signal.city as CityId | null;
     const elsewhere = spotted !== null && spotted !== placeId ? { area: signal.area ?? placeOf(spotted).city, city: spotted } : null;
-    lastSignalRef.current = signal;
-    const picks: Dish[] = [];
-    for (const key of signal.dishes) {
-      const dish = bestDish(key, here);
-      if (dish && !picks.includes(dish)) picks.push(dish);
-    }
-    if (picks.length === 0) picks.push(...dishesIn(placeId).filter((dish) => bookable(dish, here)).slice(0, 3));
-    setCraveResult({ signal, how, picks, exact: spotted === placeId, elsewhere });
+    lastSignalRef.current = { signal, input };
+    const found = findDishes(signal.words, placeId, here.pin);
+    const picks = found.picks.length ? found.picks : dishesIn(placeId).filter((dish) => bookable(dish, here.pin)).slice(0, 3);
+    setCraveResult({ signal, how, input, asked: found.asked, picks, guessed: found.picks.length === 0, exact: spotted === placeId, elsewhere });
     setScreen("crave");
     appendTraceBatch([
       { endpoint: "food", tool: "search_restaurants", input: { query: signal.words.slice(0, 60) || picks[0]!.name, ...geo(here) }, output: { best_match: picks[0]!.name, restaurant: picks[0]!.restaurant, spotted_in: signal.area ?? "not stated", exact_spot: spotted === placeId } },
       ...picks.map((dish): TraceCall => ({ endpoint: "food", tool: "search_menu", input: { query: dish.name, restaurantIdOfAddedItem: dish.restaurantId, ...geo(here) }, output: { items: [{ menu_item_id: dish.id, name: dish.name, price: dish.price, isVeg: dish.veg }] } })),
       ...(signal.buffet && isDineoutLive(here.pin) ? dineoutCalls(here) : []),
     ]);
-    showToast(elsewhere ? `Spotted in ${elsewhere.area} · closest match in ${here.city}` : spotted === placeId ? `Exact spot match · ${picks[0]!.restaurant}, ${here.city}` : `${how} matched · ${picks.map((dish) => dish.name).join(" + ")}`);
+    showToast(elsewhere ? `Spotted in ${elsewhere.area}. Closest match in ${here.city}` : spotted === placeId ? `Exact spot: ${picks[0]!.restaurant}, ${here.city}` : `Found ${listNames(picks.map((dish) => dish.name))}`);
   };
 
   /** Adds every matched dish at once; from two shops on one lane, that is a StreetCart. */
@@ -558,15 +645,49 @@ export function CraveApp() {
     const food = picks.filter((dish) => dish.category !== "Buffet/Dineout");
     food.forEach((dish) => addDish(dish, true));
     const shops = new Set(food.map((dish) => dish.restaurantId)).size;
-    showToast(shops > 1 ? `${food.length} dishes from ${shops} shops · one StreetCart rider` : `${food.length} dishes added to your bag`);
+    showToast(shops > 1 ? `${plural(food.length, "dish", "dishes")} from ${shops} shops, one StreetCart rider` : `${plural(food.length, "dish", "dishes")} added to your bag`);
     if (shops > 1) go("streetcart");
+  };
+
+  const submitCraving = (value = craveInput) => {
+    const typed = value.trim();
+    const query = typed || (photoName ? photoName.replace(/[-_.]/g, " ") : "");
+    if (!query) {
+      showToast("Paste a Reel link, add a food photo, or type what you want.");
+      searchInputRef.current?.focus();
+      return;
+    }
+    const signal = readCraving(query);
+    const how = signal.source === "reel" ? "Reel" : signal.source === "shorts" ? "Short" : typed ? "Craving" : "Photo";
+    if (canMatch(signal)) {
+      matchCraving(signal, locationId, how, typed || photoName);
+      return;
+    }
+    if (signal.source !== "text") {
+      showToast(`Reading the ${how === "Short" ? "Short" : "post"}’s title and caption…`);
+      fetch(`/api/link?url=${encodeURIComponent(typed)}`)
+        .then(async (response) => {
+          const info = (await response.json()) as { title?: string; text?: string; error?: string };
+          if (!response.ok) throw new Error(info.error ?? "unreadable");
+          return info;
+        })
+        .then((info) => {
+          const read = readCraving(`${info.title ?? ""} ${info.text ?? ""} ${query}`);
+          if (canMatch(read)) matchCraving(read, locationId, how, typed);
+          else showToast(`“${(info.title ?? "This post").slice(0, 60)}” doesn’t name a dish. Add one word, like momos or biryani.`);
+        })
+        .catch((problem: Error) => showToast(`${problem.message === "unreadable" ? "Couldn’t read that link" : problem.message}. Add a word from its caption, like momos or buffet.`));
+      return;
+    }
+    showToast("Nothing on this lane matches that yet. Try biryani, momos, pizza, noodles, shake or buffet.");
+    searchInputRef.current?.focus();
   };
 
   const startVoiceCapture = () => {
     const speechWindow = window as SpeechWindow;
     const SpeechRecognition = speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition;
     if (!SpeechRecognition) {
-      showToast("Voice input isn't available in this browser. Type your Hinglish craving instead.");
+      showToast("This browser can’t listen. Use Chrome, or type it.");
       searchInputRef.current?.focus();
       return;
     }
@@ -581,7 +702,7 @@ export function CraveApp() {
     };
     recognition.onerror = () => {
       setListening(false);
-      showToast("Couldn't hear that clearly. Type your craving below.");
+      showToast("Couldn’t hear that clearly. Type it instead.");
     };
     recognition.onend = () => setListening(false);
     recognitionRef.current = recognition;
@@ -617,53 +738,27 @@ export function CraveApp() {
       setPhotoPreview(dataUrl);
       setPhotoName(file.name);
       setReadingPhoto(true);
-      showToast("Photo added · reading any dish name or price on it…");
+      showToast("Photo added. Reading any dish name or price on it…");
       const timeout = new Promise<string>((resolve) => window.setTimeout(() => resolve(""), 25000));
       Promise.race([readPhotoText(dataUrl).catch(() => ""), timeout]).then((text) => {
         setReadingPhoto(false);
         const signal = readCraving(`${text} ${nameWords}`);
-        if (signal.dishes.length === 0 && !signal.city) {
-          showToast("No dish name found on this photo. Type one word, like momos or buffet, then tap Match craving.");
+        if (!canMatch(signal)) {
+          showToast("No dish name found on this photo. Type one word, like momos or pizza, then press Find it.");
           searchInputRef.current?.focus();
           return;
         }
-        matchCraving(signal, locationId, "Photo");
+        matchCraving(signal, locationId, "Photo", file.name);
       });
     };
     reader.readAsDataURL(file);
   };
 
-  const submitCraving = (value = craveInput) => {
-    const typed = value.trim();
-    const query = typed || (photoName ? photoName.replace(/[-_.]/g, " ") : "");
-    if (!query) {
-      showToast("Paste a Reel, add a food photo, or type what you're craving.");
-      return;
-    }
-    const signal = readCraving(query);
-    const how = signal.source === "reel" ? "Reel" : signal.source === "shorts" ? "Shorts" : typed ? "Craving" : "Photo";
-    if (signal.dishes.length > 0 || signal.city) {
-      matchCraving(signal, locationId, how);
-      return;
-    }
-    if (signal.source !== "text") {
-      showToast(`Reading the ${how === "Shorts" ? "Short" : "post"}'s title and caption…`);
-      fetch(`/api/link?url=${encodeURIComponent(typed)}`)
-        .then(async (response) => {
-          const info = (await response.json()) as { title?: string; text?: string; error?: string };
-          if (!response.ok) throw new Error(info.error ?? "unreadable");
-          return info;
-        })
-        .then((info) => {
-          const read = readCraving(`${info.title ?? ""} ${info.text ?? ""} ${query}`);
-          if (read.dishes.length > 0 || read.city) matchCraving(read, locationId, how);
-          else showToast(`"${(info.title ?? "This post").slice(0, 60)}" doesn't name a dish. Add one word, like momos or biryani.`);
-        })
-        .catch((problem: Error) => showToast(`${problem.message === "unreadable" ? "Couldn't read that link" : problem.message}. Add a word from its caption, like momos or buffet.`));
-      return;
-    }
-    showToast("No dish found in that. Try momos, biryani, shake, paneer, haleem or buffet.");
-    searchInputRef.current?.focus();
+  const pasteLink = async () => {
+    const pasted = (await navigator.clipboard?.readText?.().catch(() => "")) ?? "";
+    const link = /https?:\/\//.test(pasted) ? pasted.trim() : MOMO_SHAKE_REEL;
+    setCraveInput(link);
+    showToast(link === MOMO_SHAKE_REEL ? "No link on your clipboard, so here’s a sample Reel. Press Find it." : "Link pasted. Press Find it.");
   };
 
   const choosePath = (path: CravePath) => {
@@ -678,8 +773,8 @@ export function CraveApp() {
   };
 
   const addSelectedPath = () => {
-    if (cravePath === "dineout") {
-      if (booking) showToast(`Already booked · ${booking.time} · ${booking.id}`);
+    if (cravePath === "dineout" || isBuffet) {
+      if (booking) showToast(`Already booked for ${booking.time}, ${booking.id}`);
       else reserveTable();
       return;
     }
@@ -724,14 +819,22 @@ export function CraveApp() {
     setPolicy("per-meal");
     setCreditedAmount(0);
     setNow(Date.now());
-    showToast(`${how} · ${menu.days.length} days read · ${flagged.length} meals you'd likely skip are ticked`);
+    showToast(`${how}: ${menu.days.length} days read, ${flagged.length} meals you’d likely skip are ticked`);
     return true;
   };
 
   const openMess = () => {
     setDineTab("mess");
-    go("dine");
+    if (screen !== "dine") go("dine");
     if (!messMenu) loadMenu(SAMPLE_MENU_TEXT, "Sample hostel menu loaded");
+  };
+
+  const openDine = (tab: DineTab) => {
+    if (tab === "mess") openMess();
+    else {
+      setDineTab("dineout");
+      go("dine");
+    }
   };
 
   const readMenuImage = (source: string, label: string) => {
@@ -745,7 +848,7 @@ export function CraveApp() {
         loadMenu(SAMPLE_MENU_TEXT, "Sample menu");
         return;
       }
-      showToast("Couldn't find day-wise Lunch and Dinner rows on that photo. Try a straighter, closer shot.");
+      showToast("Couldn’t find day-wise lunch and dinner rows on that photo. Try a straighter, closer shot.");
     });
   };
 
@@ -770,8 +873,8 @@ export function CraveApp() {
     if (!messMenu || !rebate) return;
     navigator.clipboard
       ?.writeText(draftRequest(messMenu, rebate.claimable, rebate.amount))
-      .then(() => showToast("Rebate request copied · paste it into the hostel form or mail"))
-      .catch(() => showToast("Copying isn't allowed here · select the request text instead"));
+      .then(() => showToast("Rebate request copied. Paste it into the hostel form or an email."))
+      .catch(() => showToast("Copying isn’t allowed here. Select the request text instead."));
   };
 
   /** Moves the rebate for skipped meals into the Mess Wallet, where checkout and Dineout can spend it. */
@@ -791,19 +894,20 @@ export function CraveApp() {
     ];
     if (isDineoutLive(place.pin) && dineoutDeal.price <= wallet + amount) calls.push(...dineoutCalls(place));
     appendTraceBatch(calls);
-    showToast(`${money(amount)} Mess Credit added · wallet now ${money(wallet + amount)}`);
+    showToast(`${money(amount)} Mess Credit added. Wallet now ${money(wallet + amount)}`);
   };
 
-  const runScenario = (number: 1 | 2 | 3 | 4 | 5) => {
-    setInspectorOpen(true);
+  const runScenario = (number: 1 | 2 | 3 | 4 | 5, fromPanel = true) => {
+    if (fromPanel && !panelDocked()) setInspectorOpen(false);
     setPhotoPreview("");
     setPhotoName("");
+    setCartOpen(false);
     if (number === 1 || number === 4) {
       const placeId: CityId = number === 1 ? "diu" : "hyderabad";
       setPlace(placeId, true);
       setCraveInput(HYD_BUFFET_REEL);
       appendTraceBatch(serviceCalls(placeOf(placeId)));
-      matchCraving(readCraving(HYD_BUFFET_REEL), placeId, "Reel");
+      matchCraving(readCraving(HYD_BUFFET_REEL), placeId, "Reel", HYD_BUFFET_REEL);
       return;
     }
     if (number === 2) {
@@ -815,7 +919,7 @@ export function CraveApp() {
       setSelectedId("blr-hakka-noodles");
       setHostelSetup("kettle");
       setCravePath("make");
-      setBackTo("crave");
+      setBackTo("home");
       setScreen("detail");
       const noodles = dishesIn("bengaluru").find((dish) => dish.id === "blr-hakka-noodles")!;
       const kettle = kitFor(noodles, "kettle");
@@ -823,7 +927,7 @@ export function CraveApp() {
         ...serviceCalls(bengaluru),
         { endpoint: "im", tool: "search_products", input: { query: "hakka noodles kettle kit", ...geo(bengaluru) }, output: kettle.available ? { kit: kettle.title, items: kettle.items, price_inr: kettle.price } : {} },
       ]);
-      showToast("Photo matched Hakka Noodles · Kettle-only kit in Bengaluru 560034");
+      showToast("Photo matched Hakka Noodles: kettle-only kit in Bengaluru 560034");
       return;
     }
     if (number === 3) {
@@ -839,7 +943,7 @@ export function CraveApp() {
         ...serviceCalls(diu).slice(0, 1),
         ...sample.map((dish): TraceCall => ({ endpoint: "food", tool: "update_food_cart", input: { restaurantId: dish.restaurantId, cartItems: [{ menu_item_id: dish.id, quantity: 1 }] }, output: { item: dish.name, price_inr: dish.price } })),
       ]);
-      showToast(`Sample bag: 3 shops, 1 rider · ${money(sampled.savings)} saved on delivery`);
+      showToast(`Sample bag: 3 shops, 1 rider, ${money(sampled.savings)} saved on delivery`);
       return;
     }
     const hyderabad = placeOf("hyderabad");
@@ -861,666 +965,856 @@ export function CraveApp() {
     applyCredit(found.amount, found.amount, hyderabad);
   };
 
-  const locationControl = (
-    <div className="location-wrap">
-      <button className="location-pill" type="button" aria-expanded={locationMenuOpen} onClick={() => setLocationMenuOpen((open) => !open)}>
-        <span className="location-pin"><MapPin size={16} /></span>
-        <span className="location-copy"><small>DELIVERING TO</small><strong>{location.label} · {location.pin}</strong></span>
-        <ChevronDown size={15} className={locationMenuOpen ? "chevron-up" : ""} />
+  /* ───────────── Pieces used on several screens ───────────── */
+
+  const here: Screen = screen === "detail" ? backTo : screen;
+  const tabs = [
+    { id: "find", label: "Find", icon: Search, on: here === "home" || here === "crave", go: () => go("home") },
+    { id: "browse", label: "Browse", icon: LayoutGrid, on: here === "browse", go: () => go("browse") },
+    { id: "street", label: "StreetCart", icon: Route, on: here === "streetcart", go: () => go("streetcart") },
+    { id: "dine", label: "Dine & Mess", icon: UtensilsCrossed, on: here === "dine", go: () => go("dine") },
+  ];
+
+  const addControl = (dish: Dish) => {
+    if (dish.category === "Buffet/Dineout") return <button type="button" className="ck-btn ck-btn-ghost ck-btn-sm" onClick={() => openDish(dish, "dineout")}>Book</button>;
+    const qty = quantityOf(dish.id);
+    if (qty > 0)
+      return (
+        <span className="ck-stepper" role="group" aria-label={`${dish.name}, ${qty} in your bag`}>
+          <button type="button" aria-label={`Remove one ${dish.name}`} onClick={() => changeQuantity(dish.id, -1)}><Minus size={16} aria-hidden /></button>
+          <b className="tnum">{qty}</b>
+          <button type="button" aria-label={`Add one more ${dish.name}`} onClick={() => addDish(dish)}><Plus size={16} aria-hidden /></button>
+        </span>
+      );
+    return <button type="button" className="ck-add" aria-label={`Add ${dish.name} to your bag`} onClick={() => addDish(dish)}><Plus size={16} aria-hidden /> Add</button>;
+  };
+
+  const dishCard = (dish: Dish) => (
+    <li className="ck-card" key={dish.id}>
+      <button type="button" className="ck-card-media" tabIndex={-1} aria-hidden onClick={() => openDish(dish)}>
+        <FoodImage dish={dish} />
+        {dish.category === "Buffet/Dineout" ? <span className="ck-card-badge">Dine-in</span> : <span className="ck-card-badge"><Clock3 size={13} aria-hidden /> {dish.prep} min</span>}
       </button>
-      {locationMenuOpen && (
-        <div className="location-menu" role="menu" aria-label="Choose delivery location">
-          {locations.map((place) => (
-            <button role="menuitem" key={place.id} type="button" className={place.id === locationId ? "chosen" : ""} onClick={() => setPlace(place.id)}>
-              <span><strong>{place.label}</strong><small>{place.detail} · {place.pin}</small></span>
-              {place.id === locationId && <Check size={15} />}
-            </button>
-          ))}
-          <div className="location-menu-note"><span>Food live in all 3 pins</span><span>Instamart kits in 560034 &amp; 500007 · Dineout in 500007</span></div>
-        </div>
-      )}
+      <div className="ck-card-body">
+        <button type="button" className="ck-card-name" onClick={() => openDish(dish)}><VegMark veg={dish.veg} /><span>{dish.name}</span></button>
+        <p className="ck-card-meta">{dish.restaurant} · {restaurantOf(dish).distance} m</p>
+        <div className="ck-card-foot"><strong className="tnum">{money(dish.price)}</strong>{addControl(dish)}</div>
+      </div>
+    </li>
+  );
+
+  const dishRow = (dish: Dish, withMake = true) => (
+    <li className="ck-row" key={dish.id}>
+      <button type="button" className="ck-row-media" tabIndex={-1} aria-hidden onClick={() => openDish(dish)}><FoodImage dish={dish} /></button>
+      <div className="ck-row-copy">
+        <button type="button" className="ck-row-name" onClick={() => openDish(dish)}><VegMark veg={dish.veg} /><span>{dish.name}</span></button>
+        <p className="ck-row-meta">{dish.restaurant} · {restaurantOf(dish).distance} m · {dish.category === "Buffet/Dineout" ? "dine-in" : `about ${dish.prep} min`}</p>
+        {withMake && dish.category !== "Buffet/Dineout" && <button type="button" className="ck-link ck-link-sm" onClick={() => openDish(dish, "make")}><CookingPot size={15} aria-hidden /> Make it instead</button>}
+      </div>
+      <div className="ck-row-end">
+        <strong className="tnum">{money(dish.price)}</strong>
+        {addControl(dish)}
+      </div>
+    </li>
+  );
+
+  const composer = (where: "hero" | "again") => (
+    <form
+      className={`ck-composer ck-reset is-${where}`}
+      onSubmit={(event) => { event.preventDefault(); submitCraving(); }}
+      onDragOver={(event: DragEvent) => event.preventDefault()}
+      onDrop={(event: DragEvent) => {
+        event.preventDefault();
+        const dropped = event.dataTransfer.files[0];
+        const text = event.dataTransfer.getData("text/uri-list") || event.dataTransfer.getData("text/plain");
+        if (dropped) handlePhoto(dropped);
+        else if (text) { setCraveInput(text); submitCraving(text); }
+      }}
+      onPaste={(event: ClipboardEvent) => {
+        const pasted = [...event.clipboardData.files].find((file) => file.type.startsWith("image/"));
+        if (pasted) { event.preventDefault(); handlePhoto(pasted); }
+      }}
+    >
+      <div className="ck-composer-field">
+        {photoPreview && (
+          <span className="ck-photo-chip">
+            {/* eslint-disable-next-line @next/next/no-img-element -- the student's own photo, as a data URL */}
+            <img src={photoPreview} alt={`Your photo: ${photoName}`} />
+            <button type="button" aria-label="Remove photo" onClick={() => { setPhotoPreview(""); setPhotoName(""); }}><X size={12} aria-hidden /></button>
+          </span>
+        )}
+        <label className="sr-only" htmlFor={`crave-${where}`}>Paste a Reel link or type what you want</label>
+        <input
+          id={`crave-${where}`}
+          ref={searchInputRef}
+          value={craveInput}
+          onChange={(event) => setCraveInput(event.target.value)}
+          placeholder={listening ? "Listening…" : "Paste a Reel link or type a craving"}
+          autoComplete="off"
+          enterKeyHint="search"
+        />
+        {craveInput && <button type="button" className="ck-clear" aria-label="Clear" onClick={() => { setCraveInput(""); searchInputRef.current?.focus(); }}><X size={16} aria-hidden /></button>}
+      </div>
+      <div className="ck-composer-tools">
+        <button type="button" className="ck-tool" aria-label="Paste link" onClick={() => void pasteLink()}><Link2 size={19} aria-hidden /><span>Paste link</span></button>
+        <button type="button" className="ck-tool" aria-label="Photo" onClick={() => photoInputRef.current?.click()}><Camera size={19} aria-hidden /><span>{readingPhoto ? "Reading…" : "Photo"}</span></button>
+        <button type="button" className={`ck-tool ${listening ? "is-live" : ""}`} aria-label={listening ? "Stop" : "Speak"} aria-pressed={listening} onClick={listening ? () => recognitionRef.current?.stop() : startVoiceCapture}>{listening ? <Square size={16} fill="currentColor" aria-hidden /> : <Mic size={19} aria-hidden />}<span>{listening ? "Stop" : "Speak"}</span></button>
+        <button type="submit" className="ck-btn ck-btn-ink ck-find">Find it <ArrowRight size={18} aria-hidden /></button>
+      </div>
+    </form>
+  );
+
+  const samples = (
+    <div className="ck-samples">
+      <span>Try</span>
+      <button type="button" onClick={() => { const text = "bhai spicy momos aur thanda chocolate shake chahiye"; setCraveInput(text); submitCraving(text); }}>“Bhai, spicy momos aur shake”</button>
+      <button type="button" onClick={() => { const text = "chicken biryani, hakka noodles and a cold coffee"; setCraveInput(text); submitCraving(text); }}>Biryani, noodles, cold coffee</button>
+      <button type="button" onClick={() => { setCraveInput(HYD_BUFFET_REEL); submitCraving(HYD_BUFFET_REEL); }}>Hyderabad ₹299 buffet Reel</button>
     </div>
   );
 
-  const bottomNav = (
-    <nav className="bottom-nav" aria-label="Main navigation">
-      <button type="button" className={screen === "home" ? "active" : ""} aria-current={screen === "home" ? "page" : undefined} onClick={() => go("home")}><span><Zap size={17} /></span><small>Home</small></button>
-      <button type="button" className={screen === "crave" ? "active" : ""} aria-current={screen === "crave" ? "page" : undefined} onClick={() => go("crave")}><span><CirclePlay size={17} /></span><small>CraveLink</small></button>
-      <button className="nav-bag" type="button" aria-label={`Open your bag, ${cartCount} items`} onClick={() => setCartOpen(true)}><span className="bag-orbit"><ShoppingBag size={21} /><i>{cartCount}</i></span></button>
-      <button type="button" className={screen === "browse" || screen === "streetcart" ? "active" : ""} aria-current={screen === "browse" ? "page" : undefined} onClick={() => go("browse")}><span><LayoutGrid size={17} /></span><small>Browse</small></button>
-      <button type="button" className={screen === "dine" ? "active" : ""} aria-current={screen === "dine" ? "page" : undefined} onClick={() => go("dine")}><span><UtensilsCrossed size={17} /></span><small>Dine & Mess</small></button>
-    </nav>
+  const placeButton = (
+    <button type="button" className="ck-place" onClick={() => { setLocationQuery(""); setLocationOpen(true); setMenuOpen(false); }} aria-label={`Delivering to ${location.label}, ${location.pin}. Change place`}>
+      <MapPin size={18} aria-hidden />
+      <span className="ck-place-name">{location.short}</span>
+      <span className="ck-place-pin tnum">{location.pin}</span>
+      <ChevronDown size={16} aria-hidden />
+    </button>
   );
 
-  const screenHeader = (eyebrow: string, title: string, back: Screen = "home") => (
-    <header className="streetcart-header">
-      <button className="icon-circle" type="button" aria-label="Back" onClick={() => go(back)}><ArrowLeft size={18} /></button>
-      <div><span className="eyebrow">{eyebrow}</span><h1>{title}</h1></div>
-      <button className="icon-circle" type="button" aria-label={`Open your bag, ${cartCount} items`} onClick={() => setCartOpen(true)}><ShoppingBag size={17} /><i className="mini-count">{cartCount}</i></button>
-    </header>
-  );
+  const kitNoun = hostelSetups.find((option) => option.id === hostelSetup)!.label;
 
-  const dishCard = (dish: Dish) => (
-    <article className="food-card" key={dish.id}>
-      <div className="food-card-media" onClick={() => openDish(dish)}>
-        <FoodImage dish={dish} />
-        <span className="food-tag"><VegMark veg={dish.veg} /> {dish.category === "Buffet/Dineout" ? "Dine-in" : `${dish.prep} min`}</span>
-      </div>
-      <button className="food-card-info" type="button" onClick={() => openDish(dish)}>
-        <span className="food-card-name">{dish.name}</span>
-        <span className="food-card-meta">{dish.restaurant} <i /> {restaurantOf(dish).distance}m</span>
-      </button>
-      <div className="food-card-bottom">
-        <strong>{money(dish.price)}</strong>
-        {dish.category === "Buffet/Dineout" ? (
-          <button type="button" className="text-action" onClick={() => openDish(dish, "dineout")}>Book <ArrowRight size={12} /></button>
-        ) : quantityOf(dish.id) > 0 ? (
-          <span className="mini-stepper"><button type="button" aria-label={`Remove one ${dish.name}`} onClick={() => changeQuantity(dish.id, -1)}><Minus size={12} /></button><b>{quantityOf(dish.id)}</b><button type="button" aria-label={`Add one more ${dish.name}`} onClick={() => addDish(dish)}><Plus size={12} /></button></span>
-        ) : (
-          <button type="button" className="quick-add" aria-label={`Add ${dish.name} to your bag`} onClick={() => addDish(dish)}><Plus size={17} /></button>
-        )}
-      </div>
-    </article>
-  );
+  /* ───────────── Screens ───────────── */
 
-  const shopMenu = openShop ? restaurantsIn(locationId).find((shop) => shop.id === openShop) : null;
-
-  return (
-    <main className={`demo-stage ${view === "web" ? "web-view" : ""}`}>
-      <div className="stage-topbar">
-        <span className="topbar-brand"><Sparkles size={15} /> CraveLink × StreetCart</span>
-        <div className="topbar-controls">
-          <div className="view-toggle" role="group" aria-label="Layout">
-            <button type="button" aria-pressed={view === "mobile"} className={view === "mobile" ? "active" : ""} onClick={() => setView("mobile")}><Smartphone size={14} /> Mobile App</button>
-            <button type="button" aria-pressed={view === "web"} className={view === "web" ? "active" : ""} onClick={() => { setView("web"); setInspectorOpen(true); }}><Monitor size={14} /> Website View</button>
+  const homeScreen = (
+    <>
+      <section className="ck-hero ck-tone-flame">
+        <div className="ck-wrap ck-hero-grid">
+          <div className="ck-hero-copy">
+            <h1 className="ck-hero-title">Saw it on a Reel? Eat it.</h1>
+            <p className="ck-hero-lede">Paste the link, drop a photo, or type it the way you’d say it. We find it on your lane in {location.city}, or a kit to make it in your room.</p>
+            {composer("hero")}
+            {samples}
+            {craveResult && (
+              <button type="button" className="ck-last" onClick={() => setScreen("crave")}>
+                <span>Back to your matches for <b>{listNames(craveResult.picks.map((dish) => dish.name))}</b></span><ArrowRight size={16} aria-hidden />
+              </button>
+            )}
           </div>
-          <button type="button" className="theme-toggle" aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"} onClick={() => setTheme((current) => (current === "dark" ? "light" : "dark"))}>{theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}</button>
-          <button className="inspector-launch" type="button" aria-expanded={inspectorOpen} onClick={() => setInspectorOpen((open) => !open)}>
-            <Activity size={16} />
-            <span>MCP Demo &amp; Scenarios</span>
-            <span className={`launch-indicator ${inspectorOpen ? "is-open" : ""}`} />
+          <div className="ck-mosaic" aria-hidden>
+            <div className="ck-mosaic-inner">
+              {[0, 1].map((column) => (
+                <div className="ck-mosaic-col" key={column}>
+                  {heroDishes.filter((_, index) => index % 2 === column).map((dish) => <FoodImage key={dish.id} dish={dish} eager />)}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="ck-wrap ck-section">
+        <div className="ck-section-head">
+          <div><h2 className="ck-h2">Popular on your lane</h2><p className="ck-muted">Closest to {location.landmark}, {location.city}</p></div>
+          <button type="button" className="ck-link" onClick={() => go("browse")}>See all {cityDishes.length} <ArrowRight size={16} aria-hidden /></button>
+        </div>
+        <ul className="ck-grid">{popular.map(dishCard)}</ul>
+      </section>
+
+      <section className="ck-band">
+        <div className="ck-wrap ck-band-grid">
+          <div>
+            <h2 className="ck-band-title">Three cravings, three shops, one rider</h2>
+            <p className="ck-band-copy">StreetCart lets you mix dishes from shops within {LANE_SPAN} m of each other. One rider picks them all up, hot food first and cold drinks last, for one ₹{LANE_FEE} fee instead of ₹{SHOP_FEE} a shop.</p>
+            <div className="ck-actions">
+              <button type="button" className="ck-btn ck-btn-flame" onClick={() => { setBrowseMode("restaurant"); go("browse"); }}>Start a StreetCart <ArrowRight size={18} aria-hidden /></button>
+              <button type="button" className="ck-btn ck-btn-outline-light" onClick={() => runScenario(3, false)}>See a 3-shop bag</button>
+            </div>
+          </div>
+          <div className="ck-band-photos" aria-hidden>
+            {(["Biryani", "Momos", "Shakes & Desserts"] as Category[]).map((item) => cityDishes.find((dish) => dish.category === item)).filter((dish): dish is Dish => Boolean(dish)).map((dish) => <FoodImage key={dish.id} dish={dish} />)}
+          </div>
+        </div>
+      </section>
+
+      <section className="ck-wrap ck-section">
+        <h2 className="ck-h2">Eat out, or eat in for less</h2>
+        <div className="ck-tiles">
+          <button type="button" className="ck-tile" onClick={() => openDine("dineout")}>
+            <span className="ck-tile-copy"><strong>Saw a buffet on a Reel? Book the table.</strong><small>Dineout slots and deals, paid at the venue. Live in Hyderabad 500007 in this demo.</small><span className="ck-link">Dineout tables <ArrowRight size={16} aria-hidden /></span></span>
+            <FoodImage dish={{ image: "/food/thali.webp", emoji: "🍽️", name: "Thali" }} className="ck-tile-img" />
+          </button>
+          <button type="button" className="ck-tile" onClick={() => openDine("mess")}>
+            <span className="ck-tile-copy"><strong>Skipping mess? Get the money back.</strong><small>Snap the mess menu, tap the meals you’ll skip, and the rebate lands in a wallet you can spend here.</small><span className="ck-link">MessSkip wallet <ArrowRight size={16} aria-hidden /></span></span>
+            <FoodImage dish={{ image: "/food/rajma-chawal.webp", emoji: "🍛", name: "Mess meal" }} className="ck-tile-img" />
           </button>
         </div>
+      </section>
+    </>
+  );
+
+  const craveScreen = craveResult && (
+    <section className="ck-wrap ck-results">
+      <aside className="ck-results-side">
+        <p className="ck-muted">{craveResult.how === "Photo" ? "You sent a photo" : craveResult.how === "Craving" ? "You typed" : `You pasted a ${craveResult.how}`}</p>
+        {craveResult.how === "Photo" && photoPreview && (
+          // eslint-disable-next-line @next/next/no-img-element -- the student's own photo, as a data URL
+          <img className="ck-sent-photo" src={photoPreview} alt={`Your photo: ${photoName}`} />
+        )}
+        <p className="ck-sent">{craveResult.input || craveResult.signal.words}</p>
+        <dl className="ck-facts">
+          <div><dt>Asked for</dt><dd>{craveResult.asked.length ? craveResult.asked.join(", ") : "No dish named"}</dd></div>
+          <div><dt>Spotted in</dt><dd>{craveResult.signal.area ?? (craveResult.signal.city ? placeOf(craveResult.signal.city as CityId).city : "Not stated")}</dd></div>
+          {craveResult.signal.price && <div><dt>Price seen</dt><dd className="tnum">₹{craveResult.signal.price}</dd></div>}
+          <div><dt>You are in</dt><dd>{location.label}, {location.pin}</dd></div>
+        </dl>
+        <button type="button" className="ck-link" onClick={() => { setCraveInput(""); setPhotoPreview(""); setPhotoName(""); document.getElementById("crave-again")?.scrollIntoView({ block: "center", behavior: "smooth" }); window.setTimeout(() => searchInputRef.current?.focus(), 300); }}>Try something else</button>
+      </aside>
+
+      <div className="ck-results-main">
+        <h1 className="ck-title">{craveResult.picks.length <= 3 ? listNames(craveResult.picks.map((dish) => dish.name)) : `${craveResult.picks.length} matches near you`}</h1>
+
+        {craveResult.exact ? (
+          <div className="ck-note is-leaf"><CheckCircle2 size={20} aria-hidden /><p><strong>{craveResult.signal.buffet && dineoutLive ? "Exact spot, and Dineout can book it" : "Exact spot"}</strong> The place in the post is right here in {location.city}.</p></div>
+        ) : craveResult.elsewhere ? (
+          <div className="ck-note is-flame">
+            <MapPin size={20} aria-hidden />
+            <p><strong>Closest match nearby</strong> The post is from {craveResult.elsewhere.area}. These are the closest things in {location.city}.</p>
+            <button type="button" className="ck-btn ck-btn-ink ck-btn-sm" onClick={() => { const target = craveResult.elsewhere!.city; setPlace(target, true); appendTraceBatch(serviceCalls(placeOf(target))); if (lastSignalRef.current) matchCraving(lastSignalRef.current.signal, target, craveResult.how, lastSignalRef.current.input); }}>Switch to {placeOf(craveResult.elsewhere.city).city}</button>
+          </div>
+        ) : craveResult.guessed ? (
+          <div className="ck-note"><Navigation size={20} aria-hidden /><p><strong>We couldn’t tell the dish</strong> Here’s what’s closest to you. Add a word like momos or pizza to narrow it down.</p></div>
+        ) : (
+          <div className="ck-note"><Navigation size={20} aria-hidden /><p><strong>Near you in {location.city}</strong> {craveResult.how === "Craving" ? "Closest shops on your lane that make each one." : "The post didn’t name a city, so these are on your lane."}</p></div>
+        )}
+
+        {new Set(craveResult.picks.filter((dish) => dish.category !== "Buffet/Dineout").map((dish) => dish.restaurantId)).size > 1 && (
+          <div className="ck-callout">
+            <p><strong>Want them all on one trip?</strong> They come from {new Set(craveResult.picks.filter((dish) => dish.category !== "Buffet/Dineout").map((dish) => dish.restaurantId)).size} shops on one lane. One rider, one ₹{LANE_FEE} fee.</p>
+            <button type="button" className="ck-btn ck-btn-flame" onClick={() => addAllPicks(craveResult.picks)}>Plan the trip <ArrowRight size={18} aria-hidden /></button>
+          </div>
+        )}
+
+        <ul className="ck-rows">{craveResult.picks.map((dish) => dishRow(dish))}</ul>
+
+        <div className="ck-again" id="crave-again">
+          <h2 className="ck-h3">Look for something else</h2>
+          {composer("again")}
+        </div>
+      </div>
+    </section>
+  );
+
+  const browseScreen = (
+    <section className="ck-wrap ck-page">
+      <div className="ck-page-head">
+        <div>
+          <h1 className="ck-title">Browse</h1>
+          <p className="ck-muted">{plural(cityShops.length, "shop")} and {plural(cityDishes.length, "dish", "dishes")} near {location.label}, {location.pin}</p>
+        </div>
+        <Segmented label="Browse by" value={browseMode} onChange={(mode) => { setBrowseMode(mode); if (mode === "dish") setLaneOnly(false); }} options={[{ id: "dish", label: "Dishes" }, { id: "restaurant", label: "Restaurants" }]} />
       </div>
 
-      <div className={`stage-layout ${inspectorOpen ? "with-inspector" : ""}`}>
-        <section className="phone-shell" ref={phoneRef} aria-label="CraveLink app">
-          {screen === "home" && (
-            <div className="home-screen">
-              <div className="home-scroll phone-scroll">
-                <header className="home-header">
-                  <div className="home-top-row">
-                    {locationControl}
-                    <div className="header-actions">
-                      {wallet > 0 && <button type="button" className="wallet-chip" onClick={openMess}><Wallet size={13} /> {money(wallet)}</button>}
-                      <button className="header-icon" type="button" aria-label="Notifications" onClick={() => showToast("You're all caught up on campus food updates.")}><Bell size={17} /></button>
-                    </div>
-                  </div>
-                  <div className="home-greeting"><div><span className="eyebrow">SAW FOOD ONLINE? HUNGRY ON CAMPUS?</span><h1>Get it, make it,<br /><em>or eat there.</em></h1></div><span className="greeting-spark"><Sparkles size={22} /></span></div>
-                  <p className="home-lede">Three ways to eat well from your campus lane in {location.city}. Pick one to start.</p>
-                </header>
-                <section className="feature-grid" aria-label="What CraveLink does">
-                  <button type="button" className="feature-card feature-peach" onClick={() => go("crave")}>
-                    <span className="feature-icon"><CirclePlay size={18} /></span>
-                    <span className="feature-num">1</span>
-                    <strong>CraveLink</strong>
-                    <small>Paste a food Reel, drop a photo or type in Hinglish → order it or get a Make-It kit.</small>
-                    <span className="feature-open">Match a craving <ArrowRight size={13} /></span>
-                  </button>
-                  <button type="button" className="feature-card feature-butter" onClick={() => go("browse")}>
-                    <span className="feature-icon"><Store size={18} /></span>
-                    <span className="feature-num">2</span>
-                    <strong>Browse & StreetCart</strong>
-                    <small>Pick dishes from nearby shops. Mix 2–3 shops within 500m and pay one ₹{LANE_FEE} delivery fee.</small>
-                    <span className="feature-open">Browse {cityShops.length} shops <ArrowRight size={13} /></span>
-                  </button>
-                  <button type="button" className="feature-card feature-pink" onClick={() => go("dine")}>
-                    <span className="feature-icon"><UtensilsCrossed size={18} /></span>
-                    <span className="feature-num">3</span>
-                    <strong>Dineout & MessSkip</strong>
-                    <small>Book the table from a Reel, or turn skipped hostel mess meals into credit you can spend.</small>
-                    <span className="feature-open">Open <ArrowRight size={13} /></span>
-                  </button>
-                </section>
-                <section className="matched-section">
-                  <div className="section-title-row matched-heading"><div><span className="eyebrow">CLOSEST TO {location.landmark.toUpperCase()}</span><h2>Popular on your lane</h2></div><button className="text-action" type="button" onClick={() => go("browse")}>See all {cityDishes.length} <ArrowRight size={13} /></button></div>
-                  <div className="food-grid">{cityDishes.filter((dish) => dish.category !== "Buffet/Dineout").slice(0, 4).map(dishCard)}</div>
-                </section>
-                <div className="home-footer-note"><span>✦</span> Student prototype for Swiggy Food for Thought 2.0 · not a Swiggy product</div>
-              </div>
-              {bottomNav}
-            </div>
+      {browseMode === "dish" ? (
+        <>
+          <label className="ck-search">
+            <Search size={19} aria-hidden />
+            <span className="sr-only">Search dishes or shops</span>
+            <input value={browseQuery} onChange={(event) => setBrowseQuery(event.target.value)} placeholder="Search dishes or shops" />
+            {browseQuery && <button type="button" className="ck-clear" aria-label="Clear search" onClick={() => setBrowseQuery("")}><X size={16} aria-hidden /></button>}
+          </label>
+          <div className="ck-chips" role="group" aria-label="Kind of food">
+            {(["All", ...CATEGORIES] as (Category | "All")[]).map((item) => {
+              const on = category === item;
+              return (
+                <button key={item} type="button" className={`ck-chip ${on ? "is-on" : ""}`} aria-pressed={on} onClick={() => setCategory((current) => (item === "All" || current === item ? "All" : item))}>
+                  {CATEGORY_LABEL[item]}{on && item !== "All" && <X size={14} aria-hidden />}
+                </button>
+              );
+            })}
+          </div>
+          <div className="ck-chips" role="group" aria-label="Filters">
+            <button type="button" className={`ck-chip ${vegFilter === "veg" ? "is-on" : ""}`} aria-pressed={vegFilter === "veg"} onClick={() => setVegFilter((value) => (value === "veg" ? "all" : "veg"))}><VegMark veg /> Veg{vegFilter === "veg" && <X size={14} aria-hidden />}</button>
+            <button type="button" className={`ck-chip ${vegFilter === "nonveg" ? "is-on" : ""}`} aria-pressed={vegFilter === "nonveg"} onClick={() => setVegFilter((value) => (value === "nonveg" ? "all" : "nonveg"))}><VegMark veg={false} /> Non-veg{vegFilter === "nonveg" && <X size={14} aria-hidden />}</button>
+            <button type="button" className={`ck-chip ${priceCap === 150 ? "is-on" : ""}`} aria-pressed={priceCap === 150} onClick={() => setPriceCap((value) => (value === 150 ? 0 : 150))}>Under ₹150{priceCap === 150 && <X size={14} aria-hidden />}</button>
+            <button type="button" className={`ck-chip ${priceCap === 250 ? "is-on" : ""}`} aria-pressed={priceCap === 250} onClick={() => setPriceCap((value) => (value === 250 ? 0 : 250))}>Under ₹250{priceCap === 250 && <X size={14} aria-hidden />}</button>
+            <button type="button" className={`ck-chip ${quickOnly ? "is-on" : ""}`} aria-pressed={quickOnly} onClick={() => setQuickOnly((value) => !value)}><Clock3 size={15} aria-hidden /> Ready in 12 min{quickOnly && <X size={14} aria-hidden />}</button>
+          </div>
+          <div className="ck-count" aria-live="polite">
+            <span>{plural(browseDishes.length, "dish", "dishes")}</span>
+            {filtersOn && <button type="button" className="ck-link ck-link-sm" onClick={() => { setCategory("All"); setVegFilter("all"); setPriceCap(0); setQuickOnly(false); setBrowseQuery(""); }}>Clear all filters</button>}
+          </div>
+          {browseDishes.length > 0 ? <ul className="ck-grid">{browseDishes.map(dishCard)}</ul> : (
+            <div className="ck-empty"><h2 className="ck-h3">Nothing matches all of that</h2><p className="ck-muted">Remove a filter, or search for something else.</p><button type="button" className="ck-btn ck-btn-ink" onClick={() => { setCategory("All"); setVegFilter("all"); setPriceCap(0); setQuickOnly(false); setBrowseQuery(""); }}>Clear all filters</button></div>
           )}
-
-          {screen === "crave" && (
-            <div className="home-screen">
-              <div className="home-scroll phone-scroll">
-                <header className="home-header">
-                  <div className="home-top-row">{locationControl}<span className="screen-tag"><CirclePlay size={13} /> CraveLink</span></div>
-                  <div className="home-greeting"><div><span className="eyebrow">STEP 1 · SHOW US THE CRAVING</span><h1>Seen it?<br /><em>Find it nearby.</em></h1></div></div>
-                  <div className="crave-search-zone" onDragOver={(event) => event.preventDefault()} onPaste={(event) => { const pasted = [...event.clipboardData.files].find((file) => file.type.startsWith("image/")); if (pasted) { event.preventDefault(); handlePhoto(pasted); } }} onDrop={(event) => { event.preventDefault(); const dropped = event.dataTransfer.files[0]; const text = event.dataTransfer.getData("text/uri-list") || event.dataTransfer.getData("text/plain"); if (dropped) handlePhoto(dropped); else if (text) { setCraveInput(text); submitCraving(text); } }}>
-                    <div className="search-box">
-                      {photoPreview ? <div className="photo-chip"><img src={photoPreview} alt={`Uploaded food: ${photoName}`} /><span>Photo ready</span><button aria-label="Remove photo" type="button" onClick={() => { setPhotoPreview(""); setPhotoName(""); }}><X size={12} /></button></div> : <Search size={17} className="search-symbol" />}
-                      <input ref={searchInputRef} aria-label="Paste a Reel URL or describe your craving" placeholder="Paste Reel link, drop photo, or type Hinglish..." value={craveInput} onChange={(event) => setCraveInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") submitCraving(); }} />
-                    </div>
-                    <div className="quick-actions">
-                      <button type="button" onClick={async () => { const pasted = (await navigator.clipboard?.readText?.().catch(() => "")) ?? ""; const link = /https?:\/\//.test(pasted) ? pasted.trim() : MOMO_SHAKE_REEL; setCraveInput(link); showToast(link === MOMO_SHAKE_REEL ? "Sample Reel pasted · tap Match craving" : "Reel link pasted from your clipboard · tap Match craving"); }}><Link2 size={13} /> Paste Reel</button>
-                      <button type="button" onClick={() => photoInputRef.current?.click()}><ImagePlus size={14} /> {readingPhoto ? "Reading…" : "Upload photo"}</button>
-                      <button type="button" className={listening ? "voice-live" : ""} onClick={listening ? () => recognitionRef.current?.stop() : startVoiceCapture}><Mic size={14} /> {listening ? "Listening…" : "Speak"}</button>
-                    </div>
-                    <input ref={photoInputRef} className="visually-hidden" type="file" accept="image/*" aria-label="Upload a food photo" onChange={(event) => { handlePhoto(event.target.files?.[0]); event.target.value = ""; }} />
-                    <div className="reel-examples"><span>Try a sample</span><button type="button" onClick={() => { setCraveInput("bhai spicy momos aur thanda chocolate shake chahiye"); submitCraving("bhai spicy momos aur thanda chocolate shake chahiye"); }}>“Bhai, spicy momos…”</button><button type="button" onClick={() => { setCraveInput(HYD_BUFFET_REEL); submitCraving(HYD_BUFFET_REEL); }}>Hyd ₹299 Buffet Reel ↗</button><button type="button" onClick={() => { setCraveInput(MOMO_SHAKE_REEL); submitCraving(MOMO_SHAKE_REEL); }}>Momos + shake Reel ↗</button></div>
-                    <button className="match-craving-button" type="button" onClick={() => submitCraving()}><Sparkles size={14} /> Match craving <ArrowRight size={14} /></button>
-                  </div>
-                </header>
-
-                {craveResult ? (
-                  <section className="crave-result">
-                    <div className="extract-card">
-                      <span className="eyebrow">STEP 2 · WHAT WE READ FROM YOUR {craveResult.how.toUpperCase()}</span>
-                      <div className="extract-rows">
-                        <div><span>Craving</span><strong>{craveResult.signal.dishes.length ? craveResult.signal.dishes.join(" + ") : "Not named · showing nearby picks"}</strong></div>
-                        <div><span>Spotted in</span><strong>{craveResult.signal.area ?? (craveResult.signal.city ? placeOf(craveResult.signal.city as CityId).city : "Not stated")}</strong></div>
-                        {craveResult.signal.price && <div><span>Price seen</span><strong>₹{craveResult.signal.price}</strong></div>}
-                        <div><span>You are in</span><strong>{location.city} · {location.pin}</strong></div>
-                      </div>
-                      {craveResult.exact ? (
-                        <div className="city-check exact"><CheckCircle2 size={14} /><span><strong>{craveResult.signal.buffet && dineoutLive ? "Exact Spot + Dineout" : "Exact Spot Match"}</strong><small>The place in the post is in your city.</small></span></div>
-                      ) : craveResult.elsewhere ? (
-                        <div className="city-check closest"><MapPin size={14} /><span><strong>Closest Local Match</strong><small>The post is from {craveResult.elsewhere.area}. These are the closest things in {location.city}.</small></span><button type="button" onClick={() => { const target = craveResult.elsewhere!.city; setPlace(target, true); appendTraceBatch(serviceCalls(placeOf(target))); if (lastSignalRef.current) matchCraving(lastSignalRef.current, target, craveResult.how); }}>Switch to {placeOf(craveResult.elsewhere.city).city} →</button></div>
-                      ) : (
-                        <div className="city-check near"><Navigation size={14} /><span><strong>Near you in {location.city}</strong><small>The post didn't name a city, so we matched your lane.</small></span></div>
+        </>
+      ) : (
+        <>
+          {laneOnly && (
+            <div className="ck-note is-flame"><Navigation size={20} aria-hidden /><p><strong>Shops on your lane</strong> Within {LANE_SPAN} m of your bag, so one rider can pick up from all of them.</p><button type="button" className="ck-btn ck-btn-ghost ck-btn-sm" onClick={() => setLaneOnly(false)}>Show all</button></div>
+          )}
+          <ul className="ck-shops">
+            {cityShops.filter((shop) => !laneOnly || (laneFits(shop.laneX) && !cartShopIds.includes(shop.id))).map((shop) => {
+              const menu = menuOf(shop.id);
+              return (
+                <li key={shop.id}>
+                  <button type="button" className="ck-shop" onClick={() => setOpenShop(shop.id)}>
+                    <FoodImage dish={{ image: shop.image, emoji: "🏪", name: shop.name }} className="ck-shop-img" />
+                    <span className="ck-shop-copy">
+                      <strong>{shop.name}</strong>
+                      <small>{shop.cuisine}</small>
+                      <span className="ck-shop-meta tnum"><span><Star size={13} fill="currentColor" aria-hidden /> {shop.rating}</span><span>{shop.distance} m</span><span>{shop.eta} min</span><span>{plural(menu.length, "item")}</span></span>
+                      {(cartShopIds.includes(shop.id) || (cartShopIds.length > 0 && laneFits(shop.laneX)) || shop.dineout) && (
+                        <span className="ck-tags">
+                          {cartShopIds.includes(shop.id) && <em className="ck-tag is-ink">In your bag</em>}
+                          {cartShopIds.length > 0 && !cartShopIds.includes(shop.id) && laneFits(shop.laneX) && <em className="ck-tag is-leaf">Same lane, no extra fee</em>}
+                          {shop.dineout && <em className="ck-tag">{dineoutLive ? "Dineout" : "Dine-in"}</em>}
+                        </span>
                       )}
-                    </div>
-                    <div className="section-title-row match-heading"><div><span className="eyebrow">STEP 3 · ORDER IT OR MAKE IT</span><h2>{craveResult.picks.length} match{craveResult.picks.length > 1 ? "es" : ""} near you</h2></div></div>
-                    <div className="match-list">
-                      {craveResult.picks.map((dish) => (
-                        <div className="match-row" key={dish.id}>
-                          <FoodImage dish={dish} />
-                          <div className="bundle-copy"><strong><VegMark veg={dish.veg} /> {dish.name}</strong><small>{dish.restaurant} · {restaurantOf(dish).distance}m · {money(dish.price)}</small></div>
-                          <div className="match-actions">
-                            {dish.category === "Buffet/Dineout" ? (
-                              <button type="button" className="match-primary" onClick={() => openDish(dish, "dineout")}>Book table</button>
-                            ) : (
-                              <>
-                                <button type="button" className="match-primary" onClick={() => addDish(dish)}>{quantityOf(dish.id) ? `Added · ${quantityOf(dish.id)}` : "+ Add"}</button>
-                                <button type="button" className="match-secondary" onClick={() => openDish(dish, "make")}>Make it</button>
-                              </>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                    {new Set(craveResult.picks.filter((dish) => dish.category !== "Buffet/Dineout").map((dish) => dish.restaurantId)).size > 1 && (
-                      <button type="button" className="lane-banner" onClick={() => addAllPicks(craveResult.picks)}>
-                        <Navigation size={15} />
-                        <span><strong>Add all as one StreetCart</strong><small>{new Set(craveResult.picks.map((dish) => dish.restaurantId)).size} shops on one lane · one rider, one ₹{LANE_FEE} fee</small></span>
-                        <ArrowRight size={15} />
-                      </button>
-                    )}
-                  </section>
-                ) : (
-                  <section className="crave-howto">
-                    <div className="route-stop"><span className="timeline-number hot">1</span><div className="route-copy"><div><strong>Show us the craving</strong></div><p>A Reel or Shorts link, a food photo or screenshot, or a line like “spicy momos chahiye”.</p></div></div>
-                    <div className="route-stop"><span className="timeline-number warm">2</span><div className="route-copy"><div><strong>We read it and check the city</strong></div><p>Exact spot if the place is near you, otherwise the closest dish on your lane.</p></div></div>
-                    <div className="route-stop"><span className="timeline-number cold">3</span><div className="route-copy"><div><strong>Order it or make it</strong></div><p>One tap to add it to your bag, or pick a kit for no stove, a kettle or a full kitchen.</p></div></div>
-                  </section>
-                )}
-              </div>
-              {bottomNav}
+                    </span>
+                    <ChevronRight size={20} aria-hidden />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+
+  const actionLabel = cravePath === "make" && !isBuffet ? "Meal kit" : isBuffet ? "Pay at the venue" : "Price";
+  const actionAmount = isBuffet ? bookingCost - (booking ? booking.fromWallet : walletForBooking) : cravePath === "make" ? (kit.available ? kit.price : selectedDish.price) : selectedDish.price;
+  const inBagId = cravePath === "make" ? `kit-${selectedDish.id}-${hostelSetup}` : selectedDish.id;
+
+  const detailScreen = (
+    <section className="ck-wrap ck-detail">
+      <button type="button" className="ck-back" onClick={() => setScreen(backTo)}><ArrowLeft size={18} aria-hidden /> Back</button>
+      <div className="ck-detail-grid">
+        <div className="ck-detail-media"><FoodImage dish={selectedDish} eager /></div>
+        <div className="ck-detail-main">
+          <p className="ck-muted">{selectedShop.name} · <Star size={14} fill="currentColor" aria-hidden className="ck-star" /> {selectedShop.rating} · {selectedShop.distance} m from {location.landmark}</p>
+          <h1 className="ck-title">{selectedDish.name}</h1>
+          <p className="ck-detail-sub"><strong className="tnum">{money(selectedDish.price)}</strong><span><VegMark veg={selectedDish.veg} /> {selectedDish.veg ? "Veg" : "Non-veg"} · {CATEGORY_LABEL[selectedDish.category]}</span></p>
+          <p className="ck-detail-desc">{selectedDish.description}</p>
+          <dl className="ck-stats">
+            <div><dt>Prep</dt><dd>{isBuffet ? "Dine-in" : `${selectedDish.prep} min`}</dd></div>
+            <div><dt>Protein</dt><dd>{selectedDish.protein} g</dd></div>
+            <div><dt>Distance</dt><dd>{selectedShop.distance} m</dd></div>
+            <div><dt>In the bag</dt><dd>{selectedDish.temp === "cold" ? "Last" : selectedDish.temp === "snack" ? "Middle" : "First"}</dd></div>
+          </dl>
+
+          {!isBuffet && (
+            <div className="ck-block">
+              <h2 className="ck-h3">Order it or make it?</h2>
+              <Segmented label="Order it or make it" fill value={cravePath === "make" ? "make" : "order"} onChange={(path) => choosePath(path)} options={[{ id: "order", label: <><ShoppingBag size={17} aria-hidden /> Order it</> }, { id: "make", label: <><CookingPot size={17} aria-hidden /> Make it</> }]} />
             </div>
           )}
 
-          {screen === "browse" && (
-            <div className="streetcart-screen">
-              <div className="streetcart-scroll phone-scroll">
-                {screenHeader(`${cityShops.length} SHOPS · ${cityDishes.length} DISHES · ${location.pin}`, "Browse")}
-                <div className="browse-tools">
-                  <div className="setup-switch two" role="tablist" aria-label="Browse by">
-                    <button type="button" role="tab" aria-selected={browseMode === "dish"} className={browseMode === "dish" ? "active" : ""} onClick={() => setBrowseMode("dish")}>By Dish</button>
-                    <button type="button" role="tab" aria-selected={browseMode === "restaurant"} className={browseMode === "restaurant" ? "active" : ""} onClick={() => setBrowseMode("restaurant")}>By Restaurant</button>
+          {cravePath === "make" && !isBuffet && (
+            <div className="ck-block">
+              <div className="ck-block-head"><h3 className="ck-label">Your hostel setup</h3><span className={`ck-live ${instamartLive ? "is-live" : ""}`}><i /> {instamartLive ? "Instamart delivers here" : `No Instamart in ${location.pin} yet`}</span></div>
+              <Segmented label="Hostel setup" fill value={hostelSetup} onChange={setHostelSetup} options={hostelSetups} />
+              {kit.available ? (
+                <div className="ck-kit">
+                  <div className="ck-kit-head"><div><strong>{kit.title}</strong><small>For {selectedDish.name}, {kitNoun.toLowerCase()}</small></div><b className="tnum">{money(kit.price)}</b></div>
+                  <ul className="ck-kit-items">{kit.items.map((item) => <li key={item}>{item}</li>)}</ul>
+                  <p className="ck-kit-note"><Zap size={16} aria-hidden /> {kit.note}</p>
+                </div>
+              ) : (
+                <div className="ck-note"><ShoppingBag size={20} aria-hidden /><p><strong>Better ordered: no {kitNoun.toLowerCase()} kit</strong> {kit.reason}</p><button type="button" className="ck-btn ck-btn-ink ck-btn-sm" onClick={() => choosePath("order")}>Order it, {money(selectedDish.price)}</button></div>
+              )}
+              {kit.available && !instamartLive && (
+                <div className="ck-note is-flame"><MapPin size={20} aria-hidden /><p><strong>Instamart doesn’t deliver kits to {location.pin} yet</strong> Kits deliver in Bengaluru 560034 and Hyderabad 500007.</p><button type="button" className="ck-btn ck-btn-ink ck-btn-sm" onClick={() => switchKeepingDish("bengaluru")}>See it in Bengaluru</button></div>
+              )}
+            </div>
+          )}
+
+          {isBuffet && (
+            <div className="ck-block">
+              {!dineoutLive ? (
+                <div className="ck-note is-flame"><MapPin size={20} aria-hidden /><p><strong>Dineout booking isn’t live in {location.pin} yet</strong> {selectedShop.name} takes walk-ins. In this demo, tables can be booked in Hyderabad 500007.</p><button type="button" className="ck-btn ck-btn-ink ck-btn-sm" onClick={() => { setPlace("hyderabad"); setSelectedId(dineoutDeal.dishId); }}>Try Hyderabad</button></div>
+              ) : (
+                <>
+                  <div className="ck-block-head"><h3 className="ck-label">Tonight</h3><span className="ck-live is-live"><i /> Dineout live</span></div>
+                  <Segmented label="Time" fill value={slotId} onChange={(id) => { setSlotId(id); setBooking(null); }} options={dineoutDeal.slots.map((item) => ({ id: item.id, label: item.time }))} />
+                  <Segmented label="Guests" fill value={guests} onChange={(count) => { setGuests(count); setBooking(null); }} options={[1, 2, 4].map((count) => ({ id: count, label: plural(count, "guest") }))} />
+                  <div className="ck-kit">
+                    <div className="ck-kit-head"><div><strong>{dineoutDeal.title}</strong><small>{dineoutDeal.restaurant}, {dineoutDeal.area} · {dineoutDeal.distance} m</small></div><b className="tnum">{money(bookingCost)}</b></div>
+                    <ul className="ck-kit-items">{dineoutDeal.spread.map((item) => <li key={item}>{item}</li>)}</ul>
+                    <p className="ck-kit-note">{booking ? <><CheckCircle2 size={16} aria-hidden /> Booked for {booking.time}, {plural(booking.guests, "guest")}, {booking.id}{booking.fromWallet > 0 ? `. ${money(booking.fromWallet)} paid from your Mess Wallet` : ""}</> : <><Clock3 size={16} aria-hidden /> Free to book. Pay at the venue{walletForBooking > 0 ? `, minus ${money(walletForBooking)} from your Mess Wallet` : ""}.</>}</p>
                   </div>
-                  {browseMode === "dish" ? (
-                    <>
-                      <label className="browse-search"><Search size={15} /><input value={browseQuery} onChange={(event) => setBrowseQuery(event.target.value)} placeholder="Search dishes or shops" aria-label="Search dishes or shops" />{browseQuery && <button type="button" aria-label="Clear search" onClick={() => setBrowseQuery("")}><X size={13} /></button>}</label>
-                      <div className="chip-row" role="group" aria-label="Category">
-                        {(["All", ...CATEGORIES] as (Category | "All")[]).map((item) => <button key={item} type="button" aria-pressed={category === item} className={category === item ? "active" : ""} onClick={() => setCategory(item)}>{item}</button>)}
-                      </div>
-                      <div className="chip-row" role="group" aria-label="Filters">
-                        <button type="button" aria-pressed={vegFilter === "veg"} className={vegFilter === "veg" ? "active" : ""} onClick={() => setVegFilter((value) => (value === "veg" ? "all" : "veg"))}><VegMark veg /> Veg</button>
-                        <button type="button" aria-pressed={vegFilter === "nonveg"} className={vegFilter === "nonveg" ? "active" : ""} onClick={() => setVegFilter((value) => (value === "nonveg" ? "all" : "nonveg"))}><VegMark veg={false} /> Non-veg</button>
-                        <button type="button" aria-pressed={priceCap === 150} className={priceCap === 150 ? "active" : ""} onClick={() => setPriceCap((value) => (value === 150 ? 0 : 150))}>Under ₹150</button>
-                        <button type="button" aria-pressed={priceCap === 250} className={priceCap === 250 ? "active" : ""} onClick={() => setPriceCap((value) => (value === 250 ? 0 : 250))}>Under ₹250</button>
-                        <button type="button" aria-pressed={quickOnly} className={quickOnly ? "active" : ""} onClick={() => setQuickOnly((value) => !value)}><Clock3 size={11} /> Ready in 12 min</button>
-                      </div>
-                      <p className="result-count">{browseDishes.length} dish{browseDishes.length === 1 ? "" : "es"}{(category !== "All" || vegFilter !== "all" || priceCap || quickOnly || browseQuery) && <button type="button" onClick={() => { setCategory("All"); setVegFilter("all"); setPriceCap(0); setQuickOnly(false); setBrowseQuery(""); }}>Clear filters</button>}</p>
-                      <div className="food-grid">{browseDishes.map(dishCard)}</div>
-                      {browseDishes.length === 0 && <div className="empty-note">Nothing matches those filters here. Try clearing one.</div>}
-                    </>
-                  ) : (
-                    <>
-                      {laneOnly && <div className="lane-filter"><Navigation size={13} /><span>Shops within {LANE_SPAN}m of your bag, so one rider can pick up from all of them.</span><button type="button" onClick={() => setLaneOnly(false)}>Show all</button></div>}
-                      <div className="restaurant-list">
-                        {cityShops.filter((shop) => !laneOnly || (laneFits(shop.laneX) && !cartShopIds.includes(shop.id))).map((shop) => {
-                          const menu = menuOf(shop.id);
+                  {wallet > 0 && !booking && (
+                    <label className="ck-check"><input type="checkbox" checked={payFromWallet} onChange={(event) => setPayFromWallet(event.target.checked)} /><span>Pay {money(Math.min(wallet, bookingCost))} from Mess Wallet <small>Balance {money(wallet)}</small></span></label>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          <div className="ck-actionbar">
+            <div className="ck-action-price"><span>{actionLabel}</span><strong className="tnum">{money(actionAmount)}</strong></div>
+            {isBuffet ? (
+              <button className="ck-btn ck-btn-flame ck-btn-lg" type="button" disabled={!dineoutLive} onClick={addSelectedPath}>{!dineoutLive ? `Not bookable in ${location.pin}` : booking ? <>Booked for {booking.time} <Check size={18} aria-hidden /></> : <>Reserve {slot.time} <ArrowRight size={18} aria-hidden /></>}</button>
+            ) : cravePath === "make" && (!kit.available || !instamartLive) ? (
+              <button className="ck-btn ck-btn-flame ck-btn-lg" type="button" onClick={() => choosePath("order")}>Order it instead <ArrowRight size={18} aria-hidden /></button>
+            ) : (
+              <button className="ck-btn ck-btn-flame ck-btn-lg" type="button" onClick={addSelectedPath}>{cravePath === "make" ? "Add kit to bag" : "Add to bag"} {quantityOf(inBagId) > 0 ? <b className="ck-inbag tnum">{quantityOf(inBagId)} in bag</b> : <Plus size={18} aria-hidden />}</button>
+            )}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+
+  const laneStops = plan.pickup.map((shop, index) => ({ shop, n: index + 1 })).sort((a, b) => a.shop.laneX - b.shop.laneX);
+  const laneStart = laneStops.length ? laneStops[0]!.shop.laneX : 0;
+
+  const streetScreen = (
+    <section className="ck-wrap ck-page">
+      {!plan.streetCart ? (
+        <div className="ck-intro">
+          <div className="ck-intro-copy">
+            <p className="ck-muted">StreetCart</p>
+            <h1 className="ck-title">{plan.shops.length === 1 ? `Add a second shop near ${plan.shops[0]!.name}` : "Two or three shops, one rider"}</h1>
+            <p className="ck-lede">Add dishes from shops within {LANE_SPAN} m of each other. One rider picks them all up, hot food first and cold drinks last, and you pay one ₹{LANE_FEE} fee instead of ₹{SHOP_FEE} a shop.</p>
+            <div className="ck-actions">
+              <button className="ck-btn ck-btn-flame" type="button" onClick={() => { setLaneOnly(plan.shops.length > 0); setBrowseMode("restaurant"); go("browse"); }}>{plan.shops.length > 0 ? "Shops on this lane" : "Browse shops"} <ArrowRight size={18} aria-hidden /></button>
+              <button className="ck-btn ck-btn-ghost" type="button" onClick={() => runScenario(3, false)}>See a 3-shop bag</button>
+            </div>
+          </div>
+          <ol className="ck-steps">
+            <li><b>1</b><span><strong>Pick dishes from nearby shops</strong>Browse by dish or by restaurant. Shops on the same lane are marked.</span></li>
+            <li><b>2</b><span><strong>We plan one route</strong>Hot mains are collected first, drinks and desserts last, so nothing goes cold or soggy.</span></li>
+            <li><b>3</b><span><strong>One rider, one fee</strong>₹{LANE_FEE} for the whole lane instead of ₹{SHOP_FEE} for every shop.</span></li>
+          </ol>
+        </div>
+      ) : (
+        <div className="ck-street">
+          <div className="ck-street-main">
+            <p className="ck-muted">StreetCart · one rider</p>
+            <h1 className="ck-title">{plan.laneShops} shops, {plan.laneSpan} m apart</h1>
+            <ol className="ck-route">
+              {plan.pickup.map((shop, index) => (
+                <li key={shop.id}>
+                  <b className="ck-route-n">{index + 1}</b>
+                  <div className="ck-route-copy">
+                    <div className="ck-route-top"><strong>{shop.name}</strong><span className="tnum">{shop.prep} min prep</span></div>
+                    <p className={`ck-temp is-${shop.temp}`}><i /> {TEMP_LABEL[shop.temp]}</p>
+                    <p className="ck-muted">{shop.lines.map((line) => `${line.name}${line.quantity > 1 ? ` ×${line.quantity}` : ""}`).join(", ")}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+            {plan.shops.some((shop) => !shop.onLane) && (
+              <div className="ck-note is-flame"><Navigation size={20} aria-hidden /><p><strong>{listNames(plan.shops.filter((shop) => !shop.onLane).map((shop) => shop.name))} is off this lane</strong> It’s more than {LANE_SPAN} m away, so it comes with its own rider and its own ₹{SHOP_FEE} fee.</p></div>
+            )}
+            <div className="ck-actions">
+              <button className="ck-btn ck-btn-flame" type="button" onClick={() => setCartOpen(true)}><Receipt size={18} aria-hidden /> See the bill, {money(payable)}</button>
+              <button className="ck-btn ck-btn-ghost" type="button" onClick={() => { setLaneOnly(true); setBrowseMode("restaurant"); go("browse"); }}><Plus size={18} aria-hidden /> Add another shop</button>
+            </div>
+          </div>
+          <div className="ck-street-side">
+            <div className="ck-lane" aria-label={`Shops along the lane, ${plan.laneSpan} m from first to last`}>
+              <div className="ck-lane-top"><span>The lane</span><span className="tnum">{plan.laneSpan} m</span></div>
+              <div className="ck-lane-track">
+                <span className="ck-lane-line" aria-hidden />
+                {laneStops.map(({ shop, n }, index) => {
+                  const left = plan.laneSpan ? ((shop.laneX - laneStart) / plan.laneSpan) * 84 + 8 : 50;
+                  const edge = index === 0 && laneStops.length > 1 ? "is-start" : index === laneStops.length - 1 && laneStops.length > 1 ? "is-end" : "";
+                  return (
+                    <div className={`ck-lane-pin ${edge} ${index % 2 ? "is-up" : ""}`} key={shop.id} style={{ left: `${left}%` }}>
+                      <b>{n}</b>
+                      <span><strong>{shop.name}</strong><small className="tnum">{shop.laneX - laneStart} m</small></span>
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="ck-muted">Delivering to {location.label}, {location.pin}</p>
+            </div>
+            <dl className="ck-fees">
+              <div className="is-strike"><dt>{plural(plan.shops.length, "separate delivery", "separate deliveries")} ({plan.shops.length} × ₹{SHOP_FEE})</dt><dd className="tnum"><s>{money(plan.separateFees)}</s></dd></div>
+              <div><dt>StreetCart, one rider{plan.shops.length > plan.laneShops ? ` + ${plan.shops.length - plan.laneShops} off-lane` : ""}</dt><dd className="tnum">{money(plan.fees)}</dd></div>
+              <div className="is-save"><dt>You save on delivery</dt><dd className="tnum">{money(plan.savings)}</dd></div>
+            </dl>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+
+  const dineScreen = (
+    <section className="ck-wrap ck-page">
+      <div className="ck-page-head">
+        <div>
+          <h1 className="ck-title">Dine & Mess</h1>
+          <p className="ck-muted">{location.label}, {location.pin}</p>
+        </div>
+        <Segmented label="Dineout or MessSkip" value={dineTab} onChange={(tab) => (tab === "mess" ? openMess() : setDineTab("dineout"))} options={[{ id: "dineout", label: "Dineout tables" }, { id: "mess", label: <>MessSkip{wallet > 0 ? <span className="tnum"> · {money(wallet)}</span> : ""}</> }]} />
+      </div>
+
+      {dineTab === "dineout" ? (
+        <div className="ck-narrow">
+          {!dineoutLive && <div className="ck-note is-flame"><MapPin size={20} aria-hidden /><p><strong>Dineout booking isn’t live in {location.pin} yet</strong> These places take walk-ins. In this demo, tables can be booked in Hyderabad 500007.</p><button type="button" className="ck-btn ck-btn-ink ck-btn-sm" onClick={() => setPlace("hyderabad")}>Switch to Hyderabad</button></div>}
+          <ul className="ck-shops">
+            {cityDishes.filter((dish) => dish.category === "Buffet/Dineout").map((dish) => (
+              <li key={dish.id}>
+                <button type="button" className="ck-shop" onClick={() => openDish(dish, "dineout")}>
+                  <FoodImage dish={dish} className="ck-shop-img" />
+                  <span className="ck-shop-copy">
+                    <strong>{dish.name}</strong>
+                    <small>{dish.restaurant} · {restaurantOf(dish).distance} m</small>
+                    <span className="ck-shop-desc">{dish.description}</span>
+                    <span className="ck-tags">{dineoutLive ? <em className="ck-tag is-leaf">Book in one tap</em> : <em className="ck-tag">Walk-in only</em>}{wallet > 0 && dineoutLive && <em className="ck-tag is-ink">Wallet {money(wallet)} usable</em>}</span>
+                  </span>
+                  <ChevronRight size={20} aria-hidden />
+                </button>
+              </li>
+            ))}
+          </ul>
+          <button type="button" className="ck-banner" onClick={() => { setCraveInput(HYD_BUFFET_REEL); go("home"); window.setTimeout(() => searchInputRef.current?.focus(), 120); }}>
+            <span><strong>Saw a buffet on a Reel?</strong><small>Paste it in Find. If it’s near you, the table is one tap away.</small></span><ArrowRight size={20} aria-hidden />
+          </button>
+        </div>
+      ) : (
+        <div className="ck-mess">
+          <div className="ck-mess-side">
+            <div className="ck-wallet">
+              <span>Mess Wallet</span>
+              <strong className="tnum">{money(wallet)}</strong>
+              <small>Spend it at checkout or on a Dineout table.</small>
+            </div>
+            <div className="ck-panel-card">
+              <div className="ck-block-head"><h3 className="ck-label">This week’s mess menu</h3><span className="ck-muted">{messMenu ? plural(messMenu.days.length, "day") : "Not read yet"}</span></div>
+              <div className="ck-actions">
+                <button type="button" className="ck-btn ck-btn-ghost ck-btn-sm" onClick={() => menuInputRef.current?.click()}><ImagePlus size={17} aria-hidden /> {readingMenu ? "Reading…" : "Upload menu photo"}</button>
+                <button type="button" className="ck-btn ck-btn-soft ck-btn-sm" onClick={() => readMenuImage("/mess/sample-menu.png", "Sample menu photo read")}>Read a sample</button>
+              </div>
+              <input ref={menuInputRef} className="sr-only" type="file" accept="image/*" tabIndex={-1} aria-label="Upload a mess menu photo" onChange={(event) => { handleMenuPhoto(event.target.files?.[0]); event.target.value = ""; }} />
+            </div>
+            {messMenu && rebate && (
+              <div className="ck-panel-card">
+                <div className="ck-block-head"><h3 className="ck-label">Hostel rebate rule</h3><span className="ck-muted tnum">Next cutoff in {countdown(rebate.nextCutoff, new Date(now))}</span></div>
+                <Segmented label="Hostel rebate rule" fill value={policy} onChange={setPolicy} options={rebatePolicies} />
+                <p className="ck-muted ck-small">Cutoff is {messMenu.cutoffHour % 12 || 12} {messMenu.cutoffHour >= 12 ? "PM" : "AM"} the day before. {rebate.note}</p>
+                <div className="ck-sum">
+                  <span>{plural(rebate.claimable.length, "meal")} × {money(messMenu.rate)}</span>
+                  <strong className="tnum">{money(rebate.amount)}</strong>
+                </div>
+                <button className="ck-btn ck-btn-flame ck-btn-block" type="button" disabled={pendingCredit <= 0} onClick={() => applyCredit()}>{pendingCredit > 0 ? <>Add {money(pendingCredit)} to my wallet <ArrowRight size={18} aria-hidden /></> : creditedAmount > 0 ? <>Credit added <Check size={18} aria-hidden /></> : "Tap meals to skip first"}</button>
+                {rebate.claimable.length > 0 && <button type="button" className="ck-link ck-link-sm" onClick={copyRequest}><Copy size={15} aria-hidden /> Copy the request for the mess office</button>}
+              </div>
+            )}
+          </div>
+          <div className="ck-mess-main">
+            {messMenu ? (
+              <>
+                <div className="ck-section-head"><div><h2 className="ck-h2">Your mess week</h2><p className="ck-muted">Week of {shortDate(messMenu.days[0]!.date)}. Tap a meal to skip it, or a day to skip both.</p></div></div>
+                <div className="ck-week" role="group" aria-label="Mess meals this week">
+                  {messMenu.days.map((day, index) => {
+                    const slots = messSlots.filter((item) => item.dayIndex === index);
+                    const keys = slots.map((item) => item.key);
+                    const whole = keys.every((key) => skippedMeals.includes(key));
+                    return (
+                      <div className="ck-day" key={day.day}>
+                        <button type="button" className={`ck-day-head ${whole ? "is-on" : ""}`} aria-pressed={whole} aria-label={`${whole ? "Eat" : "Skip"} both meals on ${shortDate(day.date)}`} onClick={() => toggleMeals(keys)}><b>{day.day.slice(0, 3)}</b><small className="tnum">{day.date.getDate()}</small></button>
+                        {slots.map((item) => {
+                          const skipped = skippedMeals.includes(item.key);
+                          const paid = rebate?.claimable.some((claim) => claim.key === item.key) ?? false;
+                          const missed = item.cutoff.getTime() <= now;
                           return (
-                            <button type="button" className="shop-card" key={shop.id} onClick={() => setOpenShop(shop.id)}>
-                              <FoodImage dish={{ image: shop.image, emoji: "🏪", name: shop.name }} />
-                              <span className="shop-copy">
-                                <strong>{shop.name}</strong>
-                                <small>{shop.cuisine}</small>
-                                <span className="shop-meta"><span><Star size={10} fill="currentColor" /> {shop.rating}</span><span>{shop.distance}m</span><span>{shop.eta} min</span><span>{menu.length} items</span></span>
-                                <span className="shop-badges">
-                                  {cartShopIds.includes(shop.id) && <em className="in-bag">In your bag</em>}
-                                  {cartShopIds.length > 0 && !cartShopIds.includes(shop.id) && laneFits(shop.laneX) && <em className="on-lane">Same lane · no extra fee</em>}
-                                  {shop.dineout && <em className="dine">{isDineoutLive(location.pin) ? "Dineout" : "Dine-in only"}</em>}
-                                </span>
-                              </span>
-                              <ArrowRight size={15} />
+                            <button key={item.key} type="button" aria-pressed={skipped} className={`ck-meal ${skipped ? (paid ? "is-paid" : "is-unpaid") : ""} ${missed ? "is-missed" : ""}`} aria-label={`${skipped ? "Eat" : "Skip"} ${item.meal.toLowerCase()} on ${shortDate(item.date)}: ${item.dish}`} onClick={() => toggleMeals([item.key])}>
+                              <small>{item.meal}</small>
+                              <span>{item.dish}</span>
+                              {skipped && <i aria-hidden>{paid ? <Check size={14} /> : <Minus size={14} />}</i>}
                             </button>
                           );
                         })}
                       </div>
-                    </>
-                  )}
+                    );
+                  })}
                 </div>
-              </div>
-              {shopMenu && (
-                <div className="shop-drawer-backdrop" onClick={() => setOpenShop(null)}>
-                  <div className="shop-drawer" role="dialog" aria-label={`${shopMenu.name} menu`} onClick={(event) => event.stopPropagation()}>
-                    <div className="shop-drawer-head">
-                      <div><span className="eyebrow">{shopMenu.cuisine.toUpperCase()} · {shopMenu.distance}M · {shopMenu.eta} MIN</span><h3>{shopMenu.name}</h3></div>
-                      <button type="button" className="icon-circle" aria-label="Close menu" onClick={() => setOpenShop(null)}><X size={16} /></button>
-                    </div>
-                    <div className="shop-drawer-list">
-                      {menuOf(shopMenu.id).map((dish) => (
-                        <div className="menu-row" key={dish.id}>
-                          <FoodImage dish={dish} />
-                          <button type="button" className="bundle-copy" onClick={() => openDish(dish)}><strong><VegMark veg={dish.veg} /> {dish.name}</strong><small>{dish.description}</small></button>
-                          <div className="menu-row-end">
-                            <b>{money(dish.price)}</b>
-                            {dish.category === "Buffet/Dineout" ? <button type="button" className="text-action" onClick={() => openDish(dish, "dineout")}>Book</button> : quantityOf(dish.id) > 0 ? <span className="mini-stepper"><button type="button" aria-label={`Remove one ${dish.name}`} onClick={() => changeQuantity(dish.id, -1)}><Minus size={12} /></button><b>{quantityOf(dish.id)}</b><button type="button" aria-label={`Add one more ${dish.name}`} onClick={() => addDish(dish)}><Plus size={12} /></button></span> : <button type="button" className="quick-add" aria-label={`Add ${dish.name}`} onClick={() => addDish(dish)}><Plus size={15} /></button>}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                    <div className="shop-drawer-foot">
-                      <button type="button" className="match-secondary" onClick={() => { setOpenShop(null); setLaneOnly(true); setBrowseMode("restaurant"); }}><Navigation size={13} /> Add from another shop on this lane</button>
-                      {cartCount > 0 && <button type="button" className="glossy-button" onClick={() => { setOpenShop(null); setCartOpen(true); }}>View bag · {cartCount}</button>}
-                    </div>
-                  </div>
-                </div>
-              )}
-              {bottomNav}
-            </div>
-          )}
-
-          {screen === "detail" && (
-            <div className="detail-screen">
-              <div className="detail-scroll phone-scroll">
-                <header className="detail-header">
-                  <button className="icon-circle" type="button" aria-label="Back" onClick={() => setScreen(backTo)}><ArrowLeft size={18} /></button>
-                  <h1>{isBuffet ? "Book a Table" : "Dish Details"}</h1>
-                  <button className="icon-circle" type="button" aria-label={`Open your bag, ${cartCount} items`} onClick={() => setCartOpen(true)}><ShoppingBag size={16} /></button>
-                </header>
-                <div className="detail-hero">
-                  <FoodImage dish={selectedDish} eager />
-                  <span className="floating-tag food-mcp-tag"><VegMark veg={selectedDish.veg} /> {selectedDish.veg ? "Veg" : "Non-veg"} · {selectedDish.category}</span>
-                  <span className="floating-tag eta-tag"><Clock3 size={12} /> {isBuffet ? "Dine-in" : `${selectedDish.prep} min`} · {selectedShop.distance}m</span>
-                </div>
-                <section className="detail-body">
-                  <div className="detail-title-row">
-                    <div><span className="eyebrow">{selectedShop.name.toUpperCase()} · ★ {selectedShop.rating}</span><h2>{selectedDish.name}</h2></div>
-                    <strong className="detail-price">{money(selectedDish.price)}</strong>
-                  </div>
-                  <div className="detail-place"><MapPin size={15} /><span>{selectedShop.name} · {selectedShop.distance}m from {location.landmark} · {selectedShop.eta} min</span></div>
-                  <p className="detail-description">{selectedDish.description}</p>
-                  {!isBuffet && (
-                    <div className="path-block">
-                      <div className="section-title-row"><div><span className="eyebrow">PICK YOUR PATH</span><h3>Order it or make it?</h3></div></div>
-                      <div className="path-switch" role="tablist" aria-label="Choose how to get it">
-                        <button type="button" role="tab" aria-selected={cravePath === "order"} className={cravePath === "order" ? "selected" : ""} onClick={() => choosePath("order")}>
-                          <span className="path-icon path-orange"><ShoppingBag size={16} /></span><span><strong>Order It</strong><small>{money(selectedDish.price)} · {selectedShop.name}</small></span>
-                        </button>
-                        <button type="button" role="tab" aria-selected={cravePath === "make"} className={cravePath === "make" ? "selected" : ""} onClick={() => choosePath("make")}>
-                          <span className="path-icon path-green"><CookingPot size={16} /></span><span><strong>Make It</strong><small>Kit for your hostel setup</small></span>
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                  {cravePath === "make" && !isBuffet && (
-                    <div className="make-panel">
-                      <div className="setup-label"><span>YOUR HOSTEL SETUP</span><span className="setup-live"><i /> {instamartLive ? "Instamart live" : `Instamart not live in ${location.pin}`}</span></div>
-                      <div className="setup-switch" role="group" aria-label="Hostel setup">
-                        {hostelSetups.map((option) => (
-                          <button key={option.id} type="button" aria-pressed={hostelSetup === option.id} className={hostelSetup === option.id ? "active" : ""} onClick={() => setHostelSetup(option.id)}>{option.label}</button>
-                        ))}
-                      </div>
-                      {kit.available ? (
-                        <div className="kit-preview">
-                          <div className="kit-preview-icon"><CookingPot size={17} /></div>
-                          <div className="kit-copy"><strong>{kit.title}</strong><span>For {selectedDish.name} · {hostelSetups.find((option) => option.id === hostelSetup)!.label}</span></div>
-                          <strong className="kit-price">{money(kit.price)}</strong>
-                          <div className="kit-ingredients">{kit.items.map((item) => <span key={item}>{item}</span>)}</div>
-                          <div className="kit-method"><Zap size={13} /> {kit.note}</div>
-                        </div>
-                      ) : (
-                        <div className="gate-card order-better"><span className="gate-lock"><ShoppingBag size={13} /></span><div><strong>Better ordered · no {hostelSetups.find((option) => option.id === hostelSetup)!.label.toLowerCase()} kit</strong><p>{kit.reason}</p></div><button type="button" onClick={() => choosePath("order")}>Order it instead · {money(selectedDish.price)} →</button></div>
-                      )}
-                      {kit.available && !instamartLive && (
-                        <div className="gate-card"><span className="gate-lock">↗</span><div><strong>Instamart doesn't deliver kits to {location.pin} yet</strong><p>The kit above is what you'd get. Kits deliver in Bengaluru 560034 and Hyderabad 500007.</p></div><button type="button" onClick={() => switchKeepingDish("bengaluru")}>See it in Bengaluru →</button></div>
-                      )}
-                    </div>
-                  )}
-                  {isBuffet && (
-                    <div className="make-panel">
-                      {!dineoutLive ? (
-                        <div className="gate-card"><span className="gate-lock">↗</span><div><strong>Dineout booking isn't live in {location.pin} yet</strong><p>{selectedShop.name} takes walk-ins. In this demo, table booking works in Hyderabad 500007.</p></div><button type="button" onClick={() => { setPlace("hyderabad"); setSelectedId(dineoutDeal.dishId); }}>Try Hyderabad →</button></div>
-                      ) : (
-                        <>
-                          <div className="setup-label"><span>TONIGHT · PICK A SLOT</span><span className="setup-live"><i /> Dineout live</span></div>
-                          <div className="setup-switch" role="group" aria-label="Time slot">
-                            {dineoutDeal.slots.map((item) => <button key={item.id} type="button" aria-pressed={slotId === item.id} className={slotId === item.id ? "active" : ""} onClick={() => { setSlotId(item.id); setBooking(null); }}>{item.time}</button>)}
-                          </div>
-                          <div className="setup-switch" role="group" aria-label="Guests">
-                            {[1, 2, 4].map((count) => <button key={count} type="button" aria-pressed={guests === count} className={guests === count ? "active" : ""} onClick={() => { setGuests(count); setBooking(null); }}>{count} guest{count > 1 ? "s" : ""}</button>)}
-                          </div>
-                          <div className="kit-preview">
-                            <div className="kit-preview-icon"><UtensilsCrossed size={17} /></div>
-                            <div className="kit-copy"><strong>{dineoutDeal.title}</strong><span>{dineoutDeal.restaurant} · {dineoutDeal.area} · {dineoutDeal.distance}m</span></div>
-                            <strong className="kit-price">{money(bookingCost)}</strong>
-                            <div className="kit-ingredients">{dineoutDeal.spread.map((item) => <span key={item}>{item}</span>)}</div>
-                            <div className="kit-method">{booking ? <><CheckCircle2 size={13} /> Booked for {booking.time} · {booking.guests} guest{booking.guests > 1 ? "s" : ""} · {booking.id}{booking.fromWallet > 0 ? ` · ${money(booking.fromWallet)} paid from Mess Wallet` : ""}</> : <><Clock3 size={13} /> Free to book. Pay at the venue{walletForBooking > 0 ? `, minus ${money(walletForBooking)} from your Mess Wallet` : ""}.</>}</div>
-                          </div>
-                          {wallet > 0 && !booking && (
-                            <label className="wallet-toggle"><input type="checkbox" checked={payFromWallet} onChange={(event) => setPayFromWallet(event.target.checked)} /><Wallet size={14} /><span>Pay {money(Math.min(wallet, bookingCost))} from Mess Wallet <small>balance {money(wallet)}</small></span></label>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  )}
-                  <div className="stat-grid">
-                    <div className="stat-card stat-butter"><span>Prep</span><strong>{isBuffet ? "Dine-in" : `${selectedDish.prep} min`}</strong></div>
-                    <div className="stat-card stat-peach"><span>Protein</span><strong>{selectedDish.protein}g</strong></div>
-                    <div className="stat-card stat-pink"><span>Distance</span><strong>{selectedShop.distance}m</strong></div>
-                    <div className="stat-card stat-sky"><span>Bag spot</span><strong>{selectedDish.temp === "cold" ? "Last" : selectedDish.temp === "snack" ? "Middle" : "First"}</strong></div>
-                  </div>
-                </section>
-              </div>
-              <div className="detail-action-bar">
-                <div className="action-price"><span>{cravePath === "make" && !isBuffet ? "Meal kit" : isBuffet ? `Pay at venue` : "Price"}</span><strong>{money(isBuffet ? bookingCost - (booking ? booking.fromWallet : walletForBooking) : cravePath === "make" ? (kit.available ? kit.price : selectedDish.price) : selectedDish.price)}</strong></div>
-                {isBuffet ? (
-                  <button className="glossy-button detail-add" type="button" disabled={!dineoutLive} onClick={addSelectedPath}>{!dineoutLive ? `Not bookable in ${location.pin}` : booking ? `Booked · ${booking.time}` : `Reserve ${slot.time} · ${guests} guest${guests > 1 ? "s" : ""}`} {booking ? <Check size={16} /> : <ArrowRight size={16} />}</button>
-                ) : cravePath === "make" && (!kit.available || !instamartLive) ? (
-                  <button className="glossy-button detail-add" type="button" onClick={() => choosePath("order")}>Order it instead · {money(selectedDish.price)} <ArrowRight size={16} /></button>
-                ) : (
-                  <button className="glossy-button detail-add" type="button" onClick={addSelectedPath}>{cravePath === "make" ? `Add kit · ${money(kit.available ? kit.price : 0)}` : `Add to bag · ${money(selectedDish.price)}`} {quantityOf(cravePath === "make" ? `kit-${selectedDish.id}-${hostelSetup}` : selectedDish.id) > 0 ? <b className="in-bag-count">{quantityOf(cravePath === "make" ? `kit-${selectedDish.id}-${hostelSetup}` : selectedDish.id)} in bag</b> : <ArrowRight size={16} />}</button>
+                <ul className="ck-legend"><li><i className="is-paid" /> Skipped, paid back</li><li><i className="is-unpaid" /> Skipped, rule won’t pay</li><li><i className="is-missed" /> Past the cutoff</li></ul>
+              </>
+            ) : (
+              <div className="ck-empty"><h2 className="ck-h3">Read this week’s menu first</h2><p className="ck-muted">Upload a photo of the mess board, or read the sample, and we’ll tick the meals you’d likely skip.</p></div>
+            )}
+            {wallet > 0 && (
+              <div className="ck-spend">
+                <h2 className="ck-h3">Spend {money(wallet)}</h2>
+                <p className="ck-muted">Paid from your wallet, no Swiggy discount needed.</p>
+                {dineoutLive && (
+                  <button type="button" className="ck-shop" onClick={() => openDish(dishesIn("hyderabad").find((dish) => dish.id === dineoutDeal.dishId)!, "dineout")}>
+                    <FoodImage dish={{ image: "/food/thali.webp", emoji: "🍽️", name: dineoutDeal.title }} className="ck-shop-img" />
+                    <span className="ck-shop-copy"><strong>{dineoutDeal.title}</strong><small>{dineoutDeal.restaurant} · {wallet >= dineoutDeal.price ? "fully covered by your wallet" : `your wallet covers ${money(wallet)}`}</small></span>
+                    <ChevronRight size={20} aria-hidden />
+                  </button>
                 )}
+                <ul className="ck-rows">{walletPicks.map((dish) => dishRow(dish, false))}</ul>
               </div>
-            </div>
-          )}
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  );
 
-          {screen === "streetcart" && (
-            <div className="streetcart-screen">
-              <div className="streetcart-scroll phone-scroll">
-                {screenHeader(plan.streetCart ? `${plan.laneShops} SHOPS · ${plan.laneSpan}M LANE · 1 RIDER` : "ONE RIDER FOR NEARBY SHOPS", "StreetCart", "browse")}
-                {!plan.streetCart ? (
-                  <div className="empty-state">
-                    <span><Navigation size={24} /></span>
-                    <h3>{plan.shops.length === 1 ? `Add a second shop near ${plan.shops[0]!.name}` : "StreetCart starts with 2 shops"}</h3>
-                    <p>Add dishes from two or more shops within {LANE_SPAN}m of each other. One rider picks them all up, and you pay one ₹{LANE_FEE} lane fee instead of ₹{SHOP_FEE} a shop.</p>
-                    <button className="glossy-button" type="button" onClick={() => { setLaneOnly(plan.shops.length > 0); setBrowseMode("restaurant"); go("browse"); }}>{plan.shops.length > 0 ? "Shops on this lane" : "Browse shops"} <ArrowRight size={15} /></button>
-                  </div>
-                ) : (
-                  <>
-                    <div className="streetcart-map-card">
-                      <div className="map-topline"><span><Navigation size={13} /> {plan.laneSpan}m food lane</span><span className="map-open"><i /> {plan.laneShops} shops in your bag</span></div>
-                      <div className="lane-track" aria-label="Shops along the lane">
-                        <div className="lane-track-line" />
-                        {plan.pickup.map((shop, index) => {
-                          const xs = plan.pickup.map((item) => item.laneX);
-                          const left = plan.laneSpan ? ((shop.laneX - Math.min(...xs)) / plan.laneSpan) * 84 + 8 : 50;
-                          return <div className={`lane-pin temp-${shop.temp}`} key={shop.id} style={{ left: `${left}%` }}><span>{index + 1}</span><strong>{shop.name}</strong><small>{shop.laneX - Math.min(...xs)}m</small></div>;
-                        })}
-                      </div>
-                      <div className="map-foot"><span>Delivering to {location.label} · {location.pin}</span></div>
-                    </div>
-                    <div className="section-title-row streetcart-title"><div><span className="eyebrow">PICKUP ORDER · HOT FIRST, COLD LAST</span><h2>One route, fresher food</h2></div></div>
-                    <div className="route-timeline">
-                      <div className="timeline-line" />
-                      {plan.pickup.map((shop, index) => (
-                        <div className={`route-stop ${shop.temp === "cold" ? "cold-stop" : ""}`} key={shop.id}>
-                          <span className={`timeline-number ${shop.temp === "hot" ? "hot" : shop.temp === "snack" ? "warm" : "cold"}`}>{index + 1}</span>
-                          <div className="route-copy"><div><strong>{shop.name}</strong><small>Stop {index + 1} · {TEMP_LABEL[shop.temp]}</small></div><b>{shop.prep} min prep</b><p>{shop.lines.map((line) => `${line.name}${line.quantity > 1 ? ` ×${line.quantity}` : ""}`).join(", ")}</p></div>
-                        </div>
-                      ))}
-                    </div>
-                    {plan.shops.some((shop) => !shop.onLane) && <div className="gate-card off-lane"><span className="gate-lock">!</span><div><strong>{plan.shops.filter((shop) => !shop.onLane).map((shop) => shop.name).join(", ")} is off this lane</strong><p>It's more than {LANE_SPAN}m away, so it goes with its own rider and its own ₹{SHOP_FEE} fee.</p></div></div>}
-                    <div className="fee-ledger">
-                      <div className="ledger-head"><span className="eyebrow">DELIVERY FEES</span><strong>One lane. One rider.</strong></div>
-                      <div className="ledger-comparison">
-                        <div className="ledger-option separate"><span>{plan.shops.length} separate orders</span><strong>{plan.shops.length} × ₹{SHOP_FEE}</strong><b>{money(plan.separateFees)}</b></div>
-                        <div className="ledger-arrow"><ArrowRight size={18} /></div>
-                        <div className="ledger-option unified"><span>StreetCart</span><strong>₹{LANE_FEE} lane{plan.shops.length > plan.laneShops ? ` + ${plan.shops.length - plan.laneShops} × ₹${SHOP_FEE}` : ""}</strong><b>{money(plan.fees)}</b></div>
-                      </div>
-                      <div className="saving-ribbon"><Sparkles size={14} /> You save <strong>{money(plan.savings)}</strong> on delivery</div>
-                    </div>
-                    <div className="streetcart-actions">
-                      <button className="match-secondary" type="button" onClick={() => { setLaneOnly(true); setBrowseMode("restaurant"); go("browse"); }}><Plus size={13} /> Add from another shop on this lane</button>
-                      <button className="glossy-button streetcart-checkout" type="button" onClick={() => setCartOpen(true)}><Receipt size={16} /> See receipt · {money(payable)}</button>
-                    </div>
-                  </>
-                )}
-              </div>
-              {bottomNav}
-            </div>
-          )}
+  const shopMenu = openShop ? cityShops.find((shop) => shop.id === openShop) ?? null : null;
+  const showBagBar = cartCount > 0 || placed !== null;
 
-          {screen === "dine" && (
-            <div className="streetcart-screen">
-              <div className="streetcart-scroll phone-scroll">
-                {screenHeader(`${location.city.toUpperCase()} · ${location.pin}`, "Dineout & MessSkip")}
-                <div className="browse-tools">
-                  <div className="setup-switch two" role="tablist" aria-label="Dineout or MessSkip">
-                    <button type="button" role="tab" aria-selected={dineTab === "dineout"} className={dineTab === "dineout" ? "active" : ""} onClick={() => setDineTab("dineout")}>Dineout tables</button>
-                    <button type="button" role="tab" aria-selected={dineTab === "mess"} className={dineTab === "mess" ? "active" : ""} onClick={openMess}>MessSkip wallet{wallet > 0 ? ` · ${money(wallet)}` : ""}</button>
-                  </div>
-                </div>
-                {dineTab === "dineout" ? (
-                  <section className="dine-list">
-                    {!dineoutLive && <div className="gate-card"><span className="gate-lock">↗</span><div><strong>Dineout booking isn't live in {location.pin} yet</strong><p>These places take walk-ins. In this demo, table booking works in Hyderabad 500007.</p></div><button type="button" onClick={() => setPlace("hyderabad")}>Switch to Hyderabad →</button></div>}
-                    {cityDishes.filter((dish) => dish.category === "Buffet/Dineout").map((dish) => (
-                      <button type="button" className="shop-card" key={dish.id} onClick={() => openDish(dish, "dineout")}>
-                        <FoodImage dish={dish} />
-                        <span className="shop-copy"><strong>{dish.name}</strong><small>{dish.restaurant} · {restaurantOf(dish).distance}m</small><span className="shop-meta"><span>{dish.description}</span></span><span className="shop-badges">{dineoutLive ? <em className="on-lane">Book in 1 tap</em> : <em className="dine">Walk-in only</em>}{wallet > 0 && dineoutLive && <em className="in-bag">Mess Wallet {money(wallet)} usable</em>}</span></span>
-                        <ArrowRight size={15} />
-                      </button>
-                    ))}
-                    <button type="button" className="lane-banner" onClick={() => { setCraveInput(HYD_BUFFET_REEL); go("crave"); }}><CirclePlay size={15} /><span><strong>Saw a buffet on a Reel?</strong><small>Paste it in CraveLink. If it's near you, the table is one tap away.</small></span><ArrowRight size={15} /></button>
-                  </section>
-                ) : (
-                  <section className="mess-section">
-                    <div className="wallet-card">
-                      <div><span className="eyebrow">MESS WALLET</span><strong>{money(wallet)}</strong><small>Spend it at checkout or on a Dineout table.</small></div>
-                      <Wallet size={26} />
-                    </div>
-                    <div className="streetcart-map-card">
-                      <div className="map-topline"><span><Camera size={13} /> This week's mess menu</span><span className="map-open"><i /> {messMenu ? `${messMenu.days.length} days` : "Not read"}</span></div>
-                      <div className="quick-actions">
-                        <button type="button" onClick={() => menuInputRef.current?.click()}><ImagePlus size={14} /> {readingMenu ? "Reading…" : "Upload menu photo"}</button>
-                        <button type="button" className="streetcart-chip" onClick={() => readMenuImage("/mess/sample-menu.png", "Sample menu photo read")}><Sparkles size={13} /> Read sample photo</button>
+  return (
+    <div className={`ck-stage ${phoneView ? "is-phone" : ""} ${inspectorOpen ? "has-panel" : ""}`}>
+      {phoneView && (
+        <div className="ck-stagebar">
+          <span className="ck-stagebar-brand">CraveLink <small>phone view</small></span>
+          <div className="ck-stagebar-tools">
+            <button type="button" className="ck-btn ck-btn-ghost ck-btn-sm" onClick={togglePhoneView}><Monitor size={17} aria-hidden /> Website view</button>
+            <button type="button" className="ck-icon-btn" onClick={flipTheme} aria-label={dark ? "Switch to the light look" : "Switch to the dark look"}>{dark ? <Sun size={20} aria-hidden /> : <Moon size={20} aria-hidden />}</button>
+            <button type="button" className="ck-btn ck-btn-ghost ck-btn-sm" aria-expanded={inspectorOpen} onClick={() => setInspectorOpen((open) => !open)}><Activity size={17} aria-hidden /> How it works</button>
+          </div>
+        </div>
+      )}
+
+      <div className="ck-frame" ref={setFrameEl}>
+        <div className="ck-scroll" ref={scrollRef}>
+          <div className={`ck ck-on-${screen}`}>
+            <header className={`ck-header ${screen === "home" ? "ck-tone-flame" : ""}`}>
+              <div className="ck-wrap ck-header-row">
+                <button type="button" className="ck-brand" onClick={() => go("home")} aria-label="CraveLink home">CraveLink</button>
+                <nav className="ck-tabs" aria-label="Main">
+                  {tabs.map((tab) => <button key={tab.id} type="button" className={`ck-tab ${tab.on ? "is-on" : ""}`} aria-current={tab.on ? "page" : undefined} onClick={tab.go}>{tab.label}</button>)}
+                </nav>
+                <div className="ck-header-end">
+                  {placeButton}
+                  <button type="button" className="ck-icon-btn ck-wide" onClick={flipTheme} aria-label={dark ? "Switch to the light look" : "Switch to the dark look"} title={dark ? "Light look" : "Dark look"}>{dark ? <Sun size={20} aria-hidden /> : <Moon size={20} aria-hidden />}</button>
+                  <button type="button" className="ck-icon-btn ck-phone-toggle" onClick={togglePhoneView} aria-pressed={phoneView} aria-label="Phone view" title="Phone view"><Smartphone size={20} aria-hidden /></button>
+                  <button type="button" className={`ck-how ck-wide ${inspectorOpen ? "is-on" : ""}`} aria-expanded={inspectorOpen} onClick={() => setInspectorOpen((open) => !open)}><Activity size={18} aria-hidden /><span>How it works</span></button>
+                  <button type="button" className={`ck-bag ck-wide ${cartCount ? "is-full" : ""}`} onClick={() => setCartOpen(true)} aria-label={cartCount ? `Open your bag: ${plural(cartCount, "item")}, ${money(payable)}` : "Open your bag, empty"}>
+                    <ShoppingBag size={20} aria-hidden />{cartCount > 0 && <span className="tnum">{cartCount} · {money(payable)}</span>}
+                  </button>
+                  <div className="ck-more" ref={moreRef}>
+                    <button type="button" className="ck-icon-btn" aria-label="More options" aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}><MoreHorizontal size={22} aria-hidden /></button>
+                    {menuOpen && (
+                      <div className="ck-menu ck-reset">
+                        <button type="button" className="ck-menu-item" role="switch" aria-checked={dark} onClick={flipTheme}>{dark ? <Sun size={19} aria-hidden /> : <Moon size={19} aria-hidden />}<span>Dark look</span><span className={`ck-switch ${dark ? "is-on" : ""}`} aria-hidden /></button>
+                        <button type="button" className="ck-menu-item" onClick={() => { setMenuOpen(false); setInspectorOpen(true); }}><Activity size={19} aria-hidden /><span>How it works</span></button>
+                        <button type="button" className="ck-menu-item ck-menu-wide" onClick={togglePhoneView}>{phoneView ? <Monitor size={19} aria-hidden /> : <Smartphone size={19} aria-hidden />}<span>{phoneView ? "Website view" : "Phone view"}</span></button>
+                        <a className="ck-menu-item" href="/credits"><ImagePlus size={19} aria-hidden /><span>Photo credits</span></a>
                       </div>
-                      <input ref={menuInputRef} className="visually-hidden" type="file" accept="image/*" aria-label="Upload a mess menu photo" onChange={(event) => { handleMenuPhoto(event.target.files?.[0]); event.target.value = ""; }} />
-                    </div>
-                    {messMenu && rebate && (
-                      <>
-                        <div className="setup-label mess-rule"><span>HOSTEL REBATE RULE</span><span className="setup-live"><i /> cutoff {messMenu.cutoffHour % 12 || 12} {messMenu.cutoffHour >= 12 ? "PM" : "AM"} the day before · next in {countdown(rebate.nextCutoff, new Date(now))}</span></div>
-                        <div className="setup-switch" role="group" aria-label="Hostel rebate rule">
-                          {rebatePolicies.map((option) => <button key={option.id} type="button" aria-pressed={policy === option.id} className={policy === option.id ? "active" : ""} onClick={() => setPolicy(option.id)}>{option.label}</button>)}
-                        </div>
-                        <div className="section-title-row"><div><span className="eyebrow">WEEK OF {shortDate(messMenu.days[0]!.date).toUpperCase()} · TAP TO SKIP</span><h2>Your mess week</h2></div></div>
-                        <div className="mess-calendar" role="group" aria-label="Mess meals this week">
-                          {messMenu.days.map((day, index) => {
-                            const slots = mealSlots(messMenu).filter((item) => item.dayIndex === index);
-                            const keys = slots.map((item) => item.key);
-                            return (
-                              <div className="cal-day" key={day.day}>
-                                <button type="button" className={`cal-head ${keys.every((key) => skippedMeals.includes(key)) ? "all" : ""}`} aria-label={`Skip all of ${shortDate(day.date)}`} onClick={() => toggleMeals(keys)}><b>{day.day.slice(0, 3)}</b><small>{day.date.getDate()}</small></button>
-                                {slots.map((item) => {
-                                  const skipped = skippedMeals.includes(item.key);
-                                  const paid = rebate.claimable.some((claim) => claim.key === item.key);
-                                  const missed = item.cutoff.getTime() <= now;
-                                  return (
-                                    <button key={item.key} type="button" aria-pressed={skipped} className={`cal-cell ${skipped ? (paid ? "paid" : "unpaid") : ""} ${missed ? "missed" : ""}`} title={`${item.meal}: ${item.dish}`} aria-label={`${skipped ? "Eat" : "Skip"} ${item.meal} on ${shortDate(item.date)}: ${item.dish}`} onClick={() => toggleMeals([item.key])}>
-                                      <small>{item.meal === "Lunch" ? "L" : "D"}</small>
-                                      <span>{item.dish}</span>
-                                      {skipped && <i>{paid ? <Check size={10} /> : "–"}</i>}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            );
-                          })}
-                        </div>
-                        <div className="mess-legend"><span><i className="paid" /> Skipped, rebated</span><span><i className="unpaid" /> Skipped, rule won't pay</span><span><i className="missed" /> Past cutoff</span></div>
-                        <div className="mess-counter">
-                          <span>{rebate.claimable.length} meal{rebate.claimable.length === 1 ? "" : "s"} skipped × {money(messMenu.rate)}/meal</span>
-                          <strong>= {money(rebate.amount)} Mess Wallet credit</strong>
-                          <small>{rebate.note}</small>
-                        </div>
-                        <button className="glossy-button mess-apply" type="button" disabled={pendingCredit <= 0} onClick={() => applyCredit()}>{pendingCredit > 0 ? <>Apply {money(pendingCredit)} Mess Credit to Wallet <ArrowRight size={15} /></> : creditedAmount > 0 ? <>Credit applied <Check size={15} /></> : "Tap meals to skip first"}</button>
-                        {rebate.claimable.length > 0 && <button type="button" className="text-action mess-copy" onClick={copyRequest}><Copy size={12} /> Copy the rebate request for the mess office</button>}
-                        {wallet > 0 && (
-                          <section className="streetcart-order-list">
-                            <div className="section-title-row"><div><span className="eyebrow">PAID FROM YOUR WALLET · NO SWIGGY DISCOUNT NEEDED</span><h2>Spend {money(wallet)}</h2></div></div>
-                            {dineoutLive && (
-                              <button type="button" className="shop-card" onClick={() => openDish(dishesIn("hyderabad").find((dish) => dish.id === dineoutDeal.dishId)!, "dineout")}>
-                                <FoodImage dish={{ image: "/food/thali.webp", emoji: "🍽️", name: dineoutDeal.title }} />
-                                <span className="shop-copy"><strong>{dineoutDeal.title}</strong><small>{dineoutDeal.restaurant} · {wallet >= dineoutDeal.price ? "fully covered by your wallet" : `wallet covers ${money(wallet)}`}</small></span>
-                                <ArrowRight size={15} />
-                              </button>
-                            )}
-                            {walletPicks.map((dish) => (
-                              <div className="bundle-row" key={dish.id}>
-                                <span className="bundle-number number-1"><Wallet size={10} /></span>
-                                <FoodImage dish={dish} />
-                                <div className="bundle-copy"><strong>{dish.name}</strong><small>{dish.restaurant} · {money(dish.price)}</small></div>
-                                <button type="button" className="quick-add" aria-label={`Add ${dish.name} to your bag`} onClick={() => addDish(dish)}><Plus size={17} /></button>
-                              </div>
-                            ))}
-                          </section>
-                        )}
-                      </>
                     )}
-                  </section>
-                )}
+                  </div>
+                </div>
               </div>
-              {bottomNav}
-            </div>
-          )}
-        </section>
+            </header>
 
-        <aside className={`inspector-panel ${inspectorOpen ? "visible" : ""}`} aria-label="MCP demo and scenarios" aria-hidden={!inspectorOpen}>
-          <div className="inspector-header"><div><span className="eyebrow">WALKTHROUGH MODE</span><h2><Activity size={17} /> MCP Demo &amp; Scenarios</h2></div><button type="button" aria-label="Close MCP inspector" onClick={() => setInspectorOpen(false)}><X size={18} /></button></div>
-          <div className="simulated-badge"><span><i /> {mcpLive ? "Live Swiggy MCP bridge" : "Interactive demo bridge"}</span><small>{mcpLive ? "Search calls answered by Swiggy · carts stay local" : "Sandbox · add a Swiggy MCP token to go live"}</small></div>
-          <div className="scenario-section"><div className="inspector-section-title"><span>ONE-CLICK SCENARIOS</span><span>5</span></div>
-            <button type="button" className="scenario-card" onClick={() => runScenario(1)}><span className="scenario-number orange">01</span><span><strong>Reel → Diu 362520</strong><small>Hyderabad buffet Reel · closest local match</small></span><ArrowRight size={15} /></button>
-            <button type="button" className="scenario-card" onClick={() => runScenario(2)}><span className="scenario-number sage">02</span><span><strong>Photo → Kettle kit · Bengaluru</strong><small>Hakka Noodles · kettle-only kit on Instamart</small></span><ArrowRight size={15} /></button>
-            <button type="button" className="scenario-card" onClick={() => runScenario(3)}><span className="scenario-number pink">03</span><span><strong>Auto-fill 3-shop sample</strong><small>Fills the bag from 3 Diu shops · StreetCart receipt</small></span><ArrowRight size={15} /></button>
-            <button type="button" className="scenario-card" onClick={() => runScenario(4)}><span className="scenario-number orange"><Zap size={14} /></span><span><strong>Hyderabad Dineout Buffet</strong><small>500007 · exact spot · ₹299 table in 1 tap</small></span><ArrowRight size={15} /></button>
-            <button type="button" className="scenario-card" onClick={() => runScenario(5)}><span className="scenario-number sage"><Receipt size={14} /></span><span><strong>MessSkip → Wallet → Buffet</strong><small>Skip 4 meals · credit lands · pays the table</small></span><ArrowRight size={15} /></button>
-          </div>
-          <div className="trace-section"><div className="trace-title-row"><div className="inspector-section-title"><span>LIVE JSON-RPC MCP LOG</span><span className="trace-count">{traces.length}</span></div><span className="trace-live"><i /> LIVE</span></div>
-            <div className="trace-endpoints"><span><i className="food-endpoint-dot" /> mcp.swiggy.com/food</span><span><i className="im-endpoint-dot" /> mcp.swiggy.com/im</span><span><i className="dineout-endpoint-dot" /> mcp.swiggy.com/dineout</span></div>
-            <div className="trace-list" aria-label="Live MCP JSON-RPC log">
-              {traces.length === 0 ? <div className="trace-empty"><Activity size={22} /><strong>Waiting for a scenario</strong><span>Run a demo above or use the app to create live trace entries.</span></div> : traces.map((trace) => (
-                <details className={`trace-entry ${trace.status === "gated" ? "trace-gated" : ""}`} key={trace.id} open={traces[0]?.id === trace.id}>
-                  <summary><span className="trace-method">tools/call</span><strong>{trace.tool}</strong><span className={`trace-status ${trace.status}`}>{trace.status === "gated" ? "GATED" : "200 OK"}</span></summary>
-                  <div className="trace-detail"><span className="trace-endpoint-name">{trace.endpoint}</span><span className="trace-latency">{trace.latency} ms · {trace.time}</span><pre>{rpcText(trace)}</pre></div>
-                </details>
-              ))}
+            <main className="ck-main">
+              {screen === "home" && homeScreen}
+              {screen === "crave" && (craveScreen || homeScreen)}
+              {screen === "browse" && browseScreen}
+              {screen === "detail" && detailScreen}
+              {screen === "streetcart" && streetScreen}
+              {screen === "dine" && dineScreen}
+            </main>
+
+            <footer className="ck-footer">
+              <div className="ck-wrap ck-footer-row">
+                <p>A student prototype for Swiggy’s Food for Thought Challenge 2.0. Not a Swiggy product. Shops, prices, offers and timings are samples.</p>
+                <p className="ck-footer-links"><button type="button" onClick={() => setInspectorOpen(true)}>How it works</button><a href="/credits">Photo credits</a></p>
+              </div>
+            </footer>
+
+            <div className="ck-dock">
+              {showBagBar && screen !== "detail" && (
+                <button type="button" className="ck-bagbar" onClick={() => setCartOpen(true)}>
+                  {placed && cartCount === 0 ? (
+                    <><span className="ck-bagbar-copy"><b>Order {placed.id} placed</b><small>{placed.streetCart ? `One rider, ${placed.shops} shops` : "Rider on the way"}</small></span><span className="ck-bagbar-cta">Track <ArrowRight size={18} aria-hidden /></span></>
+                  ) : (
+                    <><span className="ck-bagbar-copy"><b className="tnum">{plural(cartCount, "item")} · {money(payable)}</b><small>{plan.streetCart ? `StreetCart: ${plan.laneShops} shops, one rider` : plan.shops.length > 1 ? `${plan.shops.length} shops` : kitLines.length && !foodLines.length ? "Instamart kit" : `From ${plan.shops[0]?.name ?? "Instamart"}`}</small></span><span className="ck-bagbar-cta">View bag <ArrowRight size={18} aria-hidden /></span></>
+                  )}
+                </button>
+              )}
+              {screen !== "detail" && (
+                <nav className="ck-bottomnav" aria-label="Main">
+                  {tabs.map((tab) => <button key={tab.id} type="button" className={tab.on ? "is-on" : ""} aria-current={tab.on ? "page" : undefined} onClick={tab.go}><tab.icon size={22} aria-hidden /><span>{tab.label}</span></button>)}
+                </nav>
+              )}
             </div>
           </div>
-          <div className="inspector-footnote"><span>✦</span> Prototype only · tool names follow Swiggy's MCP reference; answers are simulated unless a Swiggy token is set.</div>
-        </aside>
+        </div>
+
+        <input ref={photoInputRef} className="sr-only" type="file" accept="image/*" tabIndex={-1} aria-label="Choose a food photo" onChange={(event) => { handlePhoto(event.target.files?.[0]); event.target.value = ""; }} />
+
+        {toastMessage && (
+          <div className={`ck-toast ${showBagBar && screen !== "detail" ? "is-raised" : ""} ${screen === "detail" ? "is-detail" : ""}`} role="status">
+            <CheckCircle2 size={18} aria-hidden /><span>{toastMessage}</span>
+            <button type="button" aria-label="Dismiss" onClick={() => setToastMessage("")}><X size={16} aria-hidden /></button>
+          </div>
+        )}
       </div>
 
-      <Sheet open={cartOpen} onOpenChange={setCartOpen}>
-        <SheetContent side="bottom" className="cart-sheet-content">
-          <SheetHeader className="cart-sheet-header">
-            <span className="eyebrow">{placed ? `ORDER ${placed.id}` : plan.streetCart ? `STREETCART · ${plan.laneShops} SHOPS · 1 RIDER` : `YOUR BAG · ${location.pin}`}</span>
-            <SheetTitle>{placed ? "Your rider is on the way" : cart.length === 0 ? "Your bag is empty" : "Receipt"}</SheetTitle>
-            <SheetDescription>{placed ? (placed.streetCart ? "One rider, one route across the lane." : "Rider dispatched.") : `Delivering to ${location.label} · ${location.pin}`}</SheetDescription>
-          </SheetHeader>
-          {placed ? (
-            <div className="dispatch-confirmation">
-              <div className="dispatch-icon"><CheckCircle2 size={29} /></div>
-              <span className="dispatch-kicker">ORDER {placed.id}</span>
-              <h3>Rider dispatched</h3>
-              <p>Pickup order: {placed.pickup.join(" → ")}{placed.coldLast ? ". The cold one is picked up last." : "."}</p>
-              <div className="dispatch-route"><span><Check size={13} /> Order confirmed</span><span><Navigation size={13} /> {placed.streetCart ? `${placed.shops} shops · one lane route` : "Direct route"}</span><span><Clock3 size={13} /> Estimated handoff · {placed.streetCart ? 22 : 16} min</span></div>
-              <strong className="dispatch-total">Paid {money(placed.total)}{placed.credit > 0 ? ` · ${money(placed.credit)} from Mess Wallet` : ""}</strong>
-              <button className="text-action" type="button" onClick={() => { setPlaced(null); setCartOpen(false); go("browse"); }}>Order something else <ArrowRight size={12} /></button>
-            </div>
-          ) : cart.length === 0 ? (
-            <div className="cart-empty"><span><ShoppingBag size={26} /></span><h3>Your bag is empty</h3><p>Add dishes from one shop, or mix two or three shops on the same lane for one delivery fee.</p><button className="glossy-button" type="button" onClick={() => { setCartOpen(false); setBrowseMode("dish"); go("browse"); }}>Browse Dishes <ArrowRight size={15} /></button></div>
-          ) : (
-            <div className="receipt">
-              {(plan.streetCart ? [...plan.pickup, ...plan.shops.filter((shop) => !shop.onLane)] : plan.shops).map((shop) => (
-                <div className="receipt-shop" key={shop.id}>
-                  <div className="receipt-shop-head"><strong>{shop.name}</strong><small>{plan.streetCart ? (shop.onLane ? `Stop ${plan.pickup.findIndex((item) => item.id === shop.id) + 1} of ${plan.laneShops}` : "Own rider · off lane") : `${restaurantsIn(locationId).find((item) => item.id === shop.id)?.distance ?? 0}m away`}</small></div>
-                  {shop.lines.map((line) => (
-                    <div className="receipt-line" key={line.id}>
-                      <span className="receipt-name">{line.name}<small>{money(line.price)} each</small></span>
-                      <span className="receipt-qty"><button type="button" aria-label={`Remove one ${line.name}`} onClick={() => changeQuantity(line.id, -1)}><Minus size={11} /></button><b>{line.quantity}</b><button type="button" aria-label={`Add one more ${line.name}`} onClick={() => changeQuantity(line.id, 1)}><Plus size={11} /></button></span>
-                      <span className="receipt-amount">{money(line.price * line.quantity)}</span>
-                      <button type="button" className="receipt-remove" aria-label={`Remove ${line.name} from bag`} onClick={() => removeLine(line.id)}><Trash2 size={12} /></button>
-                    </div>
-                  ))}
-                  <div className="receipt-row sub"><span>Shop subtotal</span><span>{money(shop.subtotal)}</span></div>
-                </div>
-              ))}
-              {kitLines.length > 0 && (
-                <div className="receipt-shop">
-                  <div className="receipt-shop-head"><strong>Instamart kits</strong><small>Delivered separately</small></div>
-                  {kitLines.map((line) => (
-                    <div className="receipt-line" key={line.id}>
-                      <span className="receipt-name">{line.name}<small>{money(line.price)} each</small></span>
-                      <span className="receipt-qty"><button type="button" aria-label={`Remove one ${line.name}`} onClick={() => changeQuantity(line.id, -1)}><Minus size={11} /></button><b>{line.quantity}</b><button type="button" aria-label={`Add one more ${line.name}`} onClick={() => changeQuantity(line.id, 1)}><Plus size={11} /></button></span>
-                      <span className="receipt-amount">{money(line.price * line.quantity)}</span>
-                      <button type="button" className="receipt-remove" aria-label={`Remove ${line.name} from bag`} onClick={() => removeLine(line.id)}><Trash2 size={12} /></button>
-                    </div>
-                  ))}
-                </div>
-              )}
-              <div className="receipt-totals">
-                <div className="receipt-row"><span>Items</span><span>{money(plan.subtotal + kitTotal)}</span></div>
-                {plan.shops.length > 1 ? (
-                  <>
-                    <div className="receipt-row strike"><span>{plan.shops.length} separate delivery fees ({plan.shops.length} × ₹{SHOP_FEE})</span><s>{money(plan.separateFees)}</s></div>
-                    <div className="receipt-row"><span>{plan.streetCart ? `1 StreetCart lane fee${plan.shops.length > plan.laneShops ? ` + ${plan.shops.length - plan.laneShops} off-lane` : ""}` : "Delivery fees"}</span><span>{money(plan.fees)}</span></div>
-                    {plan.savings > 0 && <div className="receipt-row save"><span>StreetCart saving</span><span>−{money(plan.savings)}</span></div>}
-                  </>
-                ) : plan.shops.length === 1 ? (
-                  <div className="receipt-row"><span>Delivery fee</span><span>{money(plan.fees)}</span></div>
-                ) : null}
-                {wallet > 0 && (
-                  <label className="wallet-toggle"><input type="checkbox" checked={useWallet} onChange={(event) => setUseWallet(event.target.checked)} /><Wallet size={14} /><span>Use Mess Wallet <small>balance {money(wallet)}</small></span></label>
-                )}
-                {walletUse > 0 && <div className="receipt-row save"><span>Mess Credit applied</span><span>−{money(walletUse)}</span></div>}
-                <div className="receipt-row total"><span>To pay</span><span>{money(payable)}</span></div>
-              </div>
-              {plan.shops.length > 0 && (
-                <button type="button" className="match-secondary" onClick={() => { setCartOpen(false); setLaneOnly(true); setBrowseMode("restaurant"); go("browse"); }}><Plus size={13} /> Add from another shop on this lane</button>
-              )}
-              {plan.streetCart && <button type="button" className="text-action" onClick={() => { setCartOpen(false); go("streetcart"); }}>See the StreetCart route <ArrowRight size={12} /></button>}
-              <button className="glossy-button checkout-button" type="button" onClick={placeOrder}>Place Order <ArrowRight size={16} /> <strong>{money(payable)}</strong></button>
-            </div>
-          )}
-        </SheetContent>
-      </Sheet>
+      <button type="button" className="ck-panel-backdrop" tabIndex={-1} aria-hidden onClick={() => setInspectorOpen(false)} />
+      <aside className={`ck-panel ${inspectorOpen ? "is-open" : ""}`} aria-label="How it works" inert={!inspectorOpen}>
+        <header className="ck-panel-head">
+          <div><h2>How it works</h2><p>Every tap calls a Swiggy MCP tool. Watch the calls here.</p></div>
+          <button type="button" className="ck-icon-btn" aria-label="Close How it works" onClick={() => setInspectorOpen(false)}><X size={20} aria-hidden /></button>
+        </header>
+        <div className="ck-panel-body">
+          <p className={`ck-live ${mcpLive ? "is-live" : ""}`}><i /> {mcpLive ? "Live Swiggy MCP: searches answered by Swiggy, carts stay local" : "Demo bridge: answers are simulated until a Swiggy MCP token is set"}</p>
+          <h3 className="ck-label">Run a scenario</h3>
+          <ol className="ck-scenarios">
+            {SCENARIOS.map((item) => (
+              <li key={item.n}><button type="button" onClick={() => runScenario(item.n)}><b className="tnum">0{item.n}</b><span><strong>{item.title}</strong><small>{item.desc}</small></span><ArrowRight size={18} aria-hidden /></button></li>
+            ))}
+          </ol>
+          <div className="ck-log-head"><h3 className="ck-label">JSON-RPC log <span className="ck-log-count tnum">{traces.length}</span></h3><span className="ck-endpoints"><span><i className="is-food" /> food</span><span><i className="is-im" /> im</span><span><i className="is-dineout" /> dineout</span></span></div>
+          <div className="ck-log" aria-label="Swiggy MCP calls">
+            {traces.length === 0 ? (
+              <p className="ck-log-empty">Nothing yet. Run a scenario above, or use the app: each search, add and order shows up here.</p>
+            ) : traces.map((trace) => (
+              <details className={`ck-log-entry ${trace.status === "gated" ? "is-gated" : ""}`} key={trace.id} open={traces[0]?.id === trace.id}>
+                <summary><i className={`is-${trace.endpoint.split("/").pop()}`} /><strong>{trace.tool}</strong><span className="ck-log-status">{trace.status === "gated" ? "gated" : "200"}</span></summary>
+                <div className="ck-log-detail"><span>{trace.endpoint} · {trace.latency} ms · {trace.time}</span><pre>{rpcText(trace)}</pre></div>
+              </details>
+            ))}
+          </div>
+          <p className="ck-fine">Prototype only. Tool names follow Swiggy’s MCP reference; answers are simulated unless a Swiggy token is set.</p>
+        </div>
+      </aside>
 
-      {toastMessage && <div className="toast-message" role="status"><CheckCircle2 size={15} /><span>{toastMessage}</span><button type="button" aria-label="Dismiss message" onClick={() => setToastMessage("")}><X size={13} /></button></div>}
-    </main>
+      <Drawer
+        open={cartOpen}
+        onOpenChange={setCartOpen}
+        container={frameEl}
+        title={placed ? "Your rider is on the way" : cart.length === 0 ? "Your bag is empty" : "Your bag"}
+        description={placed ? `Order ${placed.id}` : plan.streetCart ? `StreetCart: ${plan.laneShops} shops, one rider, to ${location.label} ${location.pin}` : `Delivering to ${location.label}, ${location.pin}`}
+        footer={!placed && cart.length > 0 ? <button className="ck-btn ck-btn-flame ck-btn-block ck-btn-lg" type="button" onClick={placeOrder}>Place order · <span className="tnum">{money(payable)}</span></button> : undefined}
+      >
+        {placed ? (
+          <div className="ck-placed">
+            <span className="ck-placed-icon"><CheckCircle2 size={30} aria-hidden /></span>
+            <h3 className="ck-h3">Rider dispatched</h3>
+            <p className="ck-muted">Pickup order: {placed.pickup.join(" → ")}{placed.coldLast ? ". The cold one is picked up last." : "."}</p>
+            <ul className="ck-placed-steps">
+              <li><Check size={16} aria-hidden /> Order confirmed</li>
+              <li><Navigation size={16} aria-hidden /> {placed.streetCart ? `${placed.shops} shops, one route` : "Direct route"}</li>
+              <li><Clock3 size={16} aria-hidden /> At your door in about {placed.streetCart ? 22 : 16} min</li>
+            </ul>
+            <p className="ck-placed-total tnum">Paid {money(placed.total)}{placed.credit > 0 ? `, ${money(placed.credit)} from your Mess Wallet` : ""}</p>
+            <button className="ck-btn ck-btn-ink" type="button" onClick={() => { setPlaced(null); setCartOpen(false); go("browse"); }}>Order something else</button>
+          </div>
+        ) : cart.length === 0 ? (
+          <div className="ck-empty">
+            <span className="ck-empty-icon"><ShoppingBag size={28} aria-hidden /></span>
+            <p className="ck-muted">Add dishes from one shop, or mix two or three shops on the same lane for one delivery fee.</p>
+            <button className="ck-btn ck-btn-flame" type="button" onClick={() => { setCartOpen(false); setBrowseMode("dish"); go("browse"); }}>Browse dishes <ArrowRight size={18} aria-hidden /></button>
+          </div>
+        ) : (
+          <div className="ck-receipt">
+            {(plan.streetCart ? [...plan.pickup, ...plan.shops.filter((shop) => !shop.onLane)] : plan.shops).map((shop) => (
+              <section className="ck-receipt-shop" key={shop.id}>
+                <div className="ck-receipt-head"><strong>{shop.name}</strong><small>{plan.streetCart ? (shop.onLane ? `Stop ${plan.pickup.findIndex((item) => item.id === shop.id) + 1} of ${plan.laneShops}` : "Own rider, off the lane") : `${cityShops.find((item) => item.id === shop.id)?.distance ?? 0} m away`}</small></div>
+                {shop.lines.map((line) => (
+                  <div className="ck-line" key={line.id}>
+                    <span className="ck-line-name">{line.name}<small className="tnum">{money(line.price)} each</small></span>
+                    <span className="ck-stepper is-small" role="group" aria-label={`${line.name}, ${line.quantity}`}>
+                      <button type="button" aria-label={`Remove one ${line.name}`} onClick={() => changeQuantity(line.id, -1)}><Minus size={14} aria-hidden /></button>
+                      <b className="tnum">{line.quantity}</b>
+                      <button type="button" aria-label={`Add one more ${line.name}`} onClick={() => changeQuantity(line.id, 1)}><Plus size={14} aria-hidden /></button>
+                    </span>
+                    <span className="ck-line-amount tnum">{money(line.price * line.quantity)}</span>
+                    <button type="button" className="ck-line-remove" aria-label={`Remove ${line.name} from your bag`} onClick={() => removeLine(line.id)}><Trash2 size={16} aria-hidden /></button>
+                  </div>
+                ))}
+              </section>
+            ))}
+            {kitLines.length > 0 && (
+              <section className="ck-receipt-shop">
+                <div className="ck-receipt-head"><strong>Instamart kits</strong><small>Delivered separately</small></div>
+                {kitLines.map((line) => (
+                  <div className="ck-line" key={line.id}>
+                    <span className="ck-line-name">{line.name}<small className="tnum">{money(line.price)} each</small></span>
+                    <span className="ck-stepper is-small" role="group" aria-label={`${line.name}, ${line.quantity}`}>
+                      <button type="button" aria-label={`Remove one ${line.name}`} onClick={() => changeQuantity(line.id, -1)}><Minus size={14} aria-hidden /></button>
+                      <b className="tnum">{line.quantity}</b>
+                      <button type="button" aria-label={`Add one more ${line.name}`} onClick={() => changeQuantity(line.id, 1)}><Plus size={14} aria-hidden /></button>
+                    </span>
+                    <span className="ck-line-amount tnum">{money(line.price * line.quantity)}</span>
+                    <button type="button" className="ck-line-remove" aria-label={`Remove ${line.name} from your bag`} onClick={() => removeLine(line.id)}><Trash2 size={16} aria-hidden /></button>
+                  </div>
+                ))}
+              </section>
+            )}
+            {plan.shops.length > 0 && (
+              <div className="ck-receipt-links">
+                <button type="button" className="ck-link ck-link-sm" onClick={() => { setCartOpen(false); setLaneOnly(true); setBrowseMode("restaurant"); go("browse"); }}><Plus size={15} aria-hidden /> Add from another shop on this lane</button>
+                {plan.streetCart && <button type="button" className="ck-link ck-link-sm" onClick={() => { setCartOpen(false); go("streetcart"); }}><Route size={15} aria-hidden /> See the route</button>}
+              </div>
+            )}
+            <dl className="ck-totals">
+              <div><dt>Items</dt><dd className="tnum">{money(plan.subtotal + kitTotal)}</dd></div>
+              {plan.shops.length > 1 ? (
+                <>
+                  <div className="is-strike"><dt>{plan.shops.length} separate delivery fees</dt><dd className="tnum"><s>{money(plan.separateFees)}</s></dd></div>
+                  <div><dt>{plan.streetCart ? `One StreetCart fee${plan.shops.length > plan.laneShops ? ` + ${plan.shops.length - plan.laneShops} off-lane` : ""}` : "Delivery fees"}</dt><dd className="tnum">{money(plan.fees)}</dd></div>
+                  {plan.savings > 0 && <div className="is-save"><dt>StreetCart saving</dt><dd className="tnum">−{money(plan.savings)}</dd></div>}
+                </>
+              ) : plan.shops.length === 1 ? (
+                <div><dt>Delivery fee</dt><dd className="tnum">{money(plan.fees)}</dd></div>
+              ) : null}
+              {walletUse > 0 && <div className="is-save"><dt>Mess Wallet</dt><dd className="tnum">−{money(walletUse)}</dd></div>}
+              <div className="is-total"><dt>To pay</dt><dd className="tnum">{money(payable)}</dd></div>
+            </dl>
+            {wallet > 0 && (
+              <label className="ck-check"><input type="checkbox" checked={useWallet} onChange={(event) => setUseWallet(event.target.checked)} /><span>Use my Mess Wallet <small>Balance {money(wallet)}</small></span></label>
+            )}
+          </div>
+        )}
+      </Drawer>
+
+      <Drawer
+        open={shopMenu !== null}
+        onOpenChange={(open) => { if (!open) setOpenShop(null); }}
+        container={frameEl}
+        title={shopMenu?.name ?? ""}
+        description={shopMenu ? `${shopMenu.cuisine} · ${shopMenu.distance} m · ${shopMenu.eta} min · ★ ${shopMenu.rating}` : undefined}
+        footer={shopMenu ? (
+          <div className="ck-actions">
+            <button type="button" className="ck-btn ck-btn-ghost" onClick={() => { setOpenShop(null); setLaneOnly(true); setBrowseMode("restaurant"); }}><Navigation size={17} aria-hidden /> Shops on this lane</button>
+            {cartCount > 0 && <button type="button" className="ck-btn ck-btn-flame" onClick={() => { setOpenShop(null); setCartOpen(true); }}>View bag · {cartCount}</button>}
+          </div>
+        ) : undefined}
+      >
+        {shopMenu && <ul className="ck-rows">{menuOf(shopMenu.id).map((dish) => dishRow(dish, false))}</ul>}
+      </Drawer>
+
+      <Drawer
+        open={locationOpen}
+        onOpenChange={setLocationOpen}
+        container={frameEl}
+        kind="dialog"
+        title="Where are you?"
+        description="Pick your campus or area. This demo covers three places."
+      >
+        <label className="ck-search">
+          <Search size={19} aria-hidden />
+          <span className="sr-only">Pincode, campus or area</span>
+          <input value={locationQuery} onChange={(event) => setLocationQuery(event.target.value)} placeholder="Pincode, campus or area" inputMode="search" />
+        </label>
+        <ul className="ck-places">
+          {placeMatches.map((place) => (
+            <li key={place.id}>
+              <button type="button" className={place.id === locationId ? "is-on" : ""} aria-current={place.id === locationId ? "true" : undefined} onClick={() => setPlace(place.id)}>
+                <MapPin size={18} aria-hidden />
+                <span><strong>{place.label}</strong><small>{place.detail}</small></span>
+                <span className="tnum">{place.pin}</span>
+                {place.id === locationId && <Check size={18} aria-hidden />}
+              </button>
+            </li>
+          ))}
+        </ul>
+        {placeMatches.length === 0 && <p className="ck-muted">Not in this demo yet. Try 362520, 560034 or 500007.</p>}
+        <p className="ck-fine">Food delivery works in all three. Instamart kits deliver in 560034 and 500007. Dineout tables book in 500007.</p>
+      </Drawer>
+    </div>
   );
 }

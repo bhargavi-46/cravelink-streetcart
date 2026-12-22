@@ -2,8 +2,9 @@ export type HostelSetup = "no-stove" | "kettle" | "full-kitchen";
 
 export type LocationPin = "362520" | "560034" | "500007";
 
+/** Instamart kits deliver in Bengaluru (Koramangala) and Hyderabad (Habsiguda) in this demo. */
 export function isInstamartLive(pin: LocationPin): boolean {
-  return pin === "560034";
+  return pin === "560034" || pin === "500007";
 }
 
 /** Table booking and buffet deals run through Dineout MCP only in Hyderabad (Habsiguda) for this demo. */
