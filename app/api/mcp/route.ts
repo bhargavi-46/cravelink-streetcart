@@ -3,6 +3,11 @@ import { LIVE_READ_TOOLS, type RpcRequest, type ToolName } from "@/lib/mcp/contr
 const PATHS = { food: "/food", im: "/im" } as const;
 const rpcError = (message: string, status: number, code = -32603) => Response.json({ jsonrpc: "2.0", id: 0, error: { code, message } }, { status });
 
+/** Tells the page whether search calls can go to Swiggy's real MCP, without revealing any setting. */
+export function GET() {
+  return Response.json({ live: Boolean(process.env.SWIGGY_MCP_PROXY_URL) });
+}
+
 /**
  * Forwards read-only tool calls to SWIGGY_MCP_PROXY_URL. Keeps any token on the server.
  * Cart and order tools are refused here, whatever the browser asks for.

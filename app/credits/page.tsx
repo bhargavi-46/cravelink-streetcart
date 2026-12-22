@@ -10,7 +10,7 @@ export default function Credits() {
   const all = credits as Record<string, { by: string; licence: string; page: string }>;
   return (
     <main className="page py-12">
-      <Link href="/" className="font-semibold underline underline-offset-4">Back to CraveLink</Link>
+      <Link href="/classic" className="font-semibold underline underline-offset-4">Back to CraveLink</Link>
       <h1 className="mt-6 text-[clamp(38px,6vw,64px)]">Photo credits</h1>
       <p className="mt-3 max-w-[60ch] text-[19px] text-soot">Every dish photo is from Wikimedia Commons, cropped to fit. Dishes outside this list show a freely licensed photo straight from <a href="https://en.wikipedia.org" className="underline underline-offset-4">Wikipedia</a>. Thank you to the people who took them.</p>
       <ul className="mt-8 grid gap-x-10 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">

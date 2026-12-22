@@ -47,7 +47,7 @@ const b64 = (s: string) => btoa(String.fromCharCode(...new TextEncoder().encode(
 const unb64 = (s: string) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)));
 export function giftLink(t: Token, from: string) {
   const g = { c: t.code, d: t.dish, n: t.name, p: t.price, e: t.expires, f: from, s: { id: t.shop.id, name: t.shop.name, kind: t.shop.kind, street: t.shop.street, at: t.shop.at } };
-  return `${location.origin}/?gift=${b64(JSON.stringify(g))}`;
+  return `${location.origin}/classic?gift=${b64(JSON.stringify(g))}`;
 }
 export function readGift(param: string): Token | null {
   try {
