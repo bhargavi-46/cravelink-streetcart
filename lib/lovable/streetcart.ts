@@ -107,3 +107,100 @@ export function planCart(lines: PlanLine[], credit = 0): CartPlan {
     total: subtotal + fees - applied,
   };
 }
+
+/* ───────── After the order: one rider's route, kitchen delays and cancelled pickups ───────── */
+
+/** Minutes for the rider to walk from one shop to the next on the lane, and from the last shop to the door. */
+export const HOP_MIN = 2;
+export const TO_DOOR_MIN = 8;
+/** When the rider reaches the first shop. */
+const FIRST_ARRIVAL_MIN = 4;
+
+export interface TrackStop {
+  id: string;
+  name: string;
+  temp: Temp;
+  prep: number;
+  /** Extra minutes the kitchen needs. */
+  delay: number;
+  cancelled: boolean;
+  /** What the student paid this shop for its items. */
+  subtotal: number;
+  lines: PlanLine[];
+}
+
+export interface TrackedOrder {
+  id: string;
+  stops: TrackStop[];
+  streetCart: boolean;
+  fees: number;
+  upiPaid: number;
+  walletPaid: number;
+  refunded: { upi: number; wallet: number };
+  placedAt: number;
+  notes: string[];
+}
+
+export function startTracking(id: string, plan: CartPlan, paid: { upi: number; wallet: number }, now: number): TrackedOrder {
+  return {
+    id,
+    stops: plan.shops.map((shop) => ({ id: shop.id, name: shop.name, temp: shop.temp, prep: shop.prep, delay: 0, cancelled: false, subtotal: shop.subtotal, lines: shop.lines })),
+    streetCart: plan.streetCart,
+    fees: plan.fees,
+    upiPaid: paid.upi,
+    walletPaid: paid.wallet,
+    refunded: { upi: 0, wallet: 0 },
+    placedAt: now,
+    notes: [],
+  };
+}
+
+const readyAt = (stop: TrackStop) => stop.prep + stop.delay;
+
+/**
+ * The rider's route: cold food always last so it stays cold; otherwise whichever kitchen is ready first,
+ * so a late kitchen doesn't keep the others' food waiting. Times are minutes after the order.
+ */
+export function route(order: TrackedOrder): { stops: TrackStop[]; pickAt: Record<string, number>; eta: number } {
+  const live = order.stops.filter((stop) => !stop.cancelled);
+  const stops = [...live].sort((a, b) => (a.temp === "cold" ? 1 : 0) - (b.temp === "cold" ? 1 : 0) || readyAt(a) - readyAt(b) || RANK[a.temp] - RANK[b.temp]);
+  const pickAt: Record<string, number> = {};
+  let clock = FIRST_ARRIVAL_MIN - HOP_MIN;
+  for (const stop of stops) {
+    clock = Math.max(readyAt(stop), clock + HOP_MIN);
+    pickAt[stop.id] = clock;
+  }
+  return { stops, pickAt, eta: stops.length ? clock + TO_DOOR_MIN : 0 };
+}
+
+/** A kitchen runs late: the route is worked out again and the student is told what changed. */
+export function delayStop(order: TrackedOrder, shopId: string, minutes: number): TrackedOrder {
+  const before = route(order).eta;
+  const stops = order.stops.map((stop) => (stop.id === shopId && !stop.cancelled ? { ...stop, delay: stop.delay + minutes } : stop));
+  const next = { ...order, stops };
+  const after = route(next).eta;
+  const shop = order.stops.find((stop) => stop.id === shopId)?.name ?? "A kitchen";
+  const note = after > before ? `${shop} is running ${minutes} min late. Arrival moves from ${before} to ${after} min.` : `${shop} is running ${minutes} min late. The rider collects the others first, so arrival stays at ${after} min.`;
+  return { ...next, notes: [...order.notes, note] };
+}
+
+/**
+ * A shop cancels its pickup: its items are refunded, to UPI first and then to the Mess Wallet, and the rider
+ * carries on with the rest. The delivery fee already paid is never raised; if every shop cancels, it is refunded too.
+ */
+export function cancelStop(order: TrackedOrder, shopId: string): { order: TrackedOrder; refund: { upi: number; wallet: number } } {
+  const stop = order.stops.find((item) => item.id === shopId);
+  if (!stop || stop.cancelled) return { order, refund: { upi: 0, wallet: 0 } };
+  const stops = order.stops.map((item) => (item.id === shopId ? { ...item, cancelled: true } : item));
+  const allGone = stops.every((item) => item.cancelled);
+  const owed = stop.subtotal + (allGone ? order.fees : 0);
+  const upiLeft = order.upiPaid - order.refunded.upi;
+  const walletLeft = order.walletPaid - order.refunded.wallet;
+  const upi = Math.min(owed, Math.max(0, upiLeft));
+  const wallet = Math.min(owed - upi, Math.max(0, walletLeft));
+  const note = `${stop.name} cancelled its pickup. ${upi + wallet > 0 ? `₹${upi + wallet} refunded${upi ? ` (₹${upi} to UPI` : " ("}${upi && wallet ? ", " : ""}${wallet ? `₹${wallet} to your Mess Wallet` : ""}).` : ""}${allGone ? " Nothing is left to deliver." : " The rider carries on with the rest, and your delivery fee stays the same."}`;
+  return {
+    order: { ...order, stops, refunded: { upi: order.refunded.upi + upi, wallet: order.refunded.wallet + wallet }, notes: [...order.notes, note] },
+    refund: { upi, wallet },
+  };
+}

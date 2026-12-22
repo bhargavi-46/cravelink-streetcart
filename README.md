@@ -6,7 +6,11 @@ Student prototype for Swiggy's Food for Thought Challenge 2.0. It is not a Swigg
 
 **StreetCart** takes up to five people's cravings and looks for shops within 400 m of each other, so one rider can collect everything. It picks the shop best known for each dish, plans the stops and tells each kitchen when to start. Any dish's shop can be swapped.
 
-**Swiggy Vault** is for students eating alone. On a buy-one-get-one deal, switch on “Bank the extra” in the cart: you eat one now and the second becomes a 14-day token with a QR code. Redeem it later (with an optional drink), or send it to a friend on WhatsApp; the gift travels inside the link. Offers are samples on real nearby shops.
+**Swiggy Vault** is for students eating alone. Restaurants already run Buy 1 Get 1 deals; with “Bank the free one” on in the bag, you eat one today and the second becomes a 14-day token with a QR code and a unique ID. Use it once: add it to any bag for ₹0 food (with an optional ₹60 drink), collect it at the counter, or send it to a friend on WhatsApp, where the gift travels inside the link. A token can't be redeemed twice, and it dies if the shop cancels the order. Café deals on Dineout work the same way. A small panel shows what it's worth to Swiggy: the full ticket today plus the second-visit add-on, against the solo cart that would have been lost.
+
+**MessSkip** turns hostel meals you skip into Mess Wallet money, but only after the hostel office approves them (simulated here), and each meal can be paid back once.
+
+Each place keeps its own bag: switching place asks first and keeps the old bag. Closed shops can't take orders; a dish in the bag from a shop that closes must be swapped or removed. After ordering, the StreetCart rider's route copes with a late kitchen and a cancelled pickup (refunded, fee unchanged).
 
 The look is white, ink and orange, in light and dark (following the phone's setting, with a switch in the header). On a laptop, the phone icon in the header shows the app inside a phone frame next to the How it works log, for demo videos.
 
@@ -16,7 +20,7 @@ The look is white, ink and orange, in light and dark (following the phone's sett
     npm run build
     npm start
 
-Open http://localhost:3000. Use `npm run dev` while editing.
+Open http://localhost:3000. Use `npm run dev` while editing, and `npm test` for the checkout, wallet, Vault, offer and route rules.
 
 ## A good demo
 
@@ -24,7 +28,7 @@ Open http://localhost:3000. Use `npm run dev` while editing.
 2. Change the place at the top to a busy pincode such as 560034.
 3. Press **Plan the trip** to see the shops, the street route and the fees.
 4. Put it in one cart and place a test order to watch the rider move.
-5. Open **How it works** at the bottom of the page to show each step and the matching Swiggy tool call.
+5. Open **How it works** to show each step and the matching Swiggy tool call. Each call is labelled Simulated, Live Swiggy, Live failed or Prototype (no Swiggy tool does it today), and **Test the live connection** sends one real search. Its scenarios replay each feature, including the Vault and what happens when a shop closes, a kitchen runs late or a pickup is cancelled.
 
 ## What is real and what is estimated
 
@@ -70,5 +74,6 @@ When locked, both hosts need `SITE_PASSWORD`. Until it is set, the hosted site a
 - `data/catalogue.ts` and `data/cousins.ts`: about 300 dishes. Anything else still works as its own dish
 - `components/lovable/crave-app.tsx` and `app/crave.css`: the main page and its look
 - `lib/lovable/match.ts`: finds a dish for each thing asked for, forgiving typos
+- `lib/lovable/checkout.ts`, `vault.ts`, `wallet.ts`, `offers.ts` and `streetcart.ts`: the bill, Vault tokens, mess approvals, deal rules and the rider's route, with tests in `lib/lovable/tests/`
 - `components/`: the screens of the first design, at `/classic`
 - `scripts/photos.mjs`: downloads the dish photos and their credits

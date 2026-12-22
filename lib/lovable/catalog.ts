@@ -250,7 +250,60 @@ export const DISHES: Dish[] = ROWS.map(([id, restaurantId, name, price, category
   return { id, city: shop.city, restaurantId, restaurant: shop.name, name, keys, category, price, veg, temp, prep, protein, image: `/food/${image}.webp`, emoji: EMOJI[category], description, kit };
 });
 
+/**
+ * Shops not taking orders right now, and what students are told. A live build would read this from
+ * search_restaurants; here one shop per city is closed so the app's handling can be seen.
+ */
+export const CLOSED: Record<string, string> = {
+  "green-bowl-co": "Closed now, opens at 6 PM",
+  "wrap-theory": "Closed now, opens at 5 PM",
+  "deccan-bowl-kitchen": "Closed today",
+};
+
+/** Buy-one-get-one deals that restaurants already run, in the shape Food and Dineout MCP return offers. */
+export interface Offer {
+  id: string;
+  dishId: string;
+  channel: "food" | "dineout";
+  title: string;
+  /** Most deals a student can take in one order. */
+  maxPerOrder: number;
+  /** The deal runs until the end of the day this many days from today (0 means it ends tonight). */
+  days: number;
+}
+
+export const OFFERS: Offer[] = [
+  { id: "bogo-diu-biryani", dishId: "royal-chicken-biryani", channel: "food", title: "Buy 1 Get 1", maxPerOrder: 2, days: 6 },
+  { id: "bogo-diu-oreo", dishId: "oreo-thick-shake", channel: "food", title: "Buy 1 Get 1", maxPerOrder: 2, days: 3 },
+  { id: "bogo-diu-margherita", dishId: "diu-margherita", channel: "food", title: "Buy 1 Get 1", maxPerOrder: 1, days: 0 },
+  { id: "bogo-blr-biryani", dishId: "blr-chicken-dum-biryani", channel: "food", title: "Buy 1 Get 1", maxPerOrder: 2, days: 5 },
+  { id: "bogo-blr-farmhouse", dishId: "blr-farmhouse-pizza", channel: "food", title: "Buy 1 Get 1", maxPerOrder: 1, days: 2 },
+  { id: "bogo-blr-coffee", dishId: "blr-cold-coffee", channel: "food", title: "Buy 1 Get 1", maxPerOrder: 2, days: 6 },
+  { id: "bogo-hyd-shawarma", dishId: "hyd-chicken-shawarma", channel: "food", title: "Buy 1 Get 1", maxPerOrder: 2, days: 4 },
+  { id: "bogo-hyd-margherita", dishId: "hyd-margherita", channel: "food", title: "Buy 1 Get 1", maxPerOrder: 1, days: 1 },
+  { id: "bogo-hyd-falooda", dishId: "hyd-falooda", channel: "dineout", title: "Dine-in Buy 1 Get 1", maxPerOrder: 1, days: 6 },
+];
+
+export const offerFor = (dishId: string): Offer | undefined => OFFERS.find((offer) => offer.dishId === dishId);
+
 export const restaurantOf = (dish: Pick<Dish, "restaurantId">): Restaurant => BY_ID.get(dish.restaurantId)!;
 export const restaurantsIn = (city: CityId): Restaurant[] => RESTAURANTS.filter((shop) => shop.city === city).sort((a, b) => a.distance - b.distance);
 export const dishesIn = (city: CityId): Dish[] => DISHES.filter((dish) => dish.city === city);
 export const menuOf = (restaurantId: string): Dish[] => DISHES.filter((dish) => dish.restaurantId === restaurantId);
+export const dishById = (id: string): Dish | undefined => DISHES.find((dish) => dish.id === id);
+
+/**
+ * An open shop's dish to offer instead of one from a closed shop: the same kind of dish first, then the same
+ * category, then something served the same way (hot, snack or cold) that a veg student can still eat.
+ */
+export function alternativeFor(dish: Dish, isOpen: (restaurantId: string) => boolean): Dish | null {
+  const pool = dishesIn(dish.city).filter((other) => other.id !== dish.id && other.category !== "Buffet/Dineout" && isOpen(other.restaurantId));
+  return (
+    pool.find((other) => other.kit === dish.kit) ??
+    pool.find((other) => other.keys.some((key) => dish.keys.includes(key))) ??
+    pool.find((other) => other.category === dish.category && other.veg === dish.veg) ??
+    pool.find((other) => other.temp === dish.temp && (other.veg || !dish.veg) && (other.category === "Shakes & Desserts") === (dish.category === "Shakes & Desserts")) ??
+    pool.find((other) => other.temp === dish.temp && (other.veg || !dish.veg)) ??
+    null
+  );
+}
